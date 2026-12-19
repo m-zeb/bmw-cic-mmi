@@ -3116,16 +3116,26 @@ static void ki_put_back() {
     }
     g_ki_kept.on = 0;
 }
-/* Fills rows and texts; returns how many. *fnv changes when one of them does. */
+/* Fills rows and texts; returns how many. *fnv changes when one of them does.
+ * The list's entries: 0 is a "<< Back" row, then the queue: entry v is the queue's v - 1. Pushed on the back row, the list
+ * closes. A text row: a symbol row of BMW's own kind (type 3) shows as an empty line in this list style. */
 static int ki_fill(KiRow* row, KiText* text, const struct cpl_queue* q, int first, unsigned* fnv) {
-    int n = q->count - first < KI_ROWS ? q->count - first : KI_ROWS;
-    *fnv = (unsigned)first * 31u + (unsigned)q->count;
+    int count = q->count + 1;
+    int n = count - first < KI_ROWS ? count - first : KI_ROWS;
+    *fnv = (unsigned)first * 31u + (unsigned)count;
     for (int i = 0; i < n; ++i) {
+        if (first + i == 0) {
+            int len = ki_text(&text[i], "<< Back");
+            KiRow r = {1, 0, 1, 0, 1, text[i].c, 0};
+            row[i] = r;
+            *fnv = *fnv * 16777619u ^ ki_fnv((const unsigned char*)text[i].c, (unsigned)len * sizeof(KiChar));
+            continue;
+        }
         char title[128], entry[128];
-        cicplay_queue_title(first + i, title, sizeof title);
-        ki_entry(entry, sizeof entry, first + i, title);
+        cicplay_queue_title(first + i - 1, title, sizeof title);
+        ki_entry(entry, sizeof entry, first + i - 1, title);
         int len = ki_text(&text[i], entry);
-        if (!len) { ki_entry(entry, sizeof entry, first + i, ""); len = ki_text(&text[i], entry); }   /* only letters the cluster does not have */
+        if (!len) { ki_entry(entry, sizeof entry, first + i - 1, ""); len = ki_text(&text[i], entry); }   /* only letters the cluster does not have */
         KiRow r = {(unsigned short)(first + i + 1), 0, 1, 0, 1, text[i].c, 0};
         row[i] = r;
         *fnv = *fnv * 16777619u ^ ki_fnv((const unsigned char*)text[i].c, (unsigned)len * sizeof(KiChar));
@@ -3136,11 +3146,11 @@ static int ki_send_list(void* self, unsigned pos, unsigned dev, unsigned x, cons
     static KiText text[KI_ROWS]; static KiRow row[KI_ROWS];
     unsigned char* rows = (unsigned char*)self + 60; KiRow** at = (KiRow**)((char*)self + 64);
     unsigned char rows_was = *rows; KiRow* at_was = *at;
-    g_ki_first = ki_first(g_ki_first, g_ki_list.at, q->count);
+    g_ki_first = ki_first(g_ki_first, g_ki_list.at, q->count + 1);
     int n = ki_fill(row, text, q, g_ki_first, &g_ki_rows_fnv);
     unsigned short* p = ki_position();
     for (int i = 0; i < 3; ++i) g_ki_kept.was[i] = p[i];
-    g_ki_kept.ours[0] = (unsigned short)q->count; g_ki_kept.ours[1] = (unsigned short)(q->index + 1); g_ki_kept.ours[2] = (unsigned short)(g_ki_list.at + 1);
+    g_ki_kept.ours[0] = (unsigned short)(q->count + 1); g_ki_kept.ours[1] = (unsigned short)(q->index >= 0 ? q->index + 2 : 0); g_ki_kept.ours[2] = (unsigned short)(g_ki_list.at + 1);
     for (int i = 0; i < 3; ++i) p[i] = g_ki_kept.ours[i];
     g_ki_kept.style = *ki_style(); *ki_style() = KI_STYLE; g_ki_kept.on = 1;
     *rows = (unsigned char)n; *at = row;
@@ -3199,7 +3209,7 @@ static int ki_send(void* self, unsigned pos, unsigned dev, unsigned x) {
     g_ki_listed = 0;
     if (here && number && ki_list_on(&g_ki_list, (unsigned long)mono_ms()) && cicplay_queue(&q)) {
         g_ki_listed = 1; g_ki_shown = number; g_ki_ms = (unsigned long)mono_ms();
-        if (g_ki_list.at >= q.count) g_ki_list.at = q.count - 1;
+        if (g_ki_list.at > q.count) g_ki_list.at = q.count;
         return ki_send_list(self, pos, dev, x, &q);
     }
     g_ki_first = -1;
@@ -3237,11 +3247,11 @@ static void ki_again(unsigned long now) {
 static int ki_turn(int down, unsigned long now) {
     struct cpl_queue q;
     if (!cicplay_queue(&q)) return 0;
-    ki_list_step(&g_ki_list, down, q.index, q.count, now);
+    ki_list_step(&g_ki_list, down, q.index >= 0 ? q.index + 1 : 1, q.count + 1, now);   /* entry 0: the back row */
     if (g_logs && g_ki_logged < 120) { ++g_ki_logged; clog_val("cluster list: queue, marked entry", g_ki_list.at); }
     /* The same rows on the cluster already: only the mark moves, as in BMW's own list, without a new list number. */
     static KiText text[KI_ROWS]; static KiRow row[KI_ROWS]; unsigned fnv;
-    int first = ki_first(g_ki_first, g_ki_list.at, q.count);
+    int first = ki_first(g_ki_first, g_ki_list.at, q.count + 1);
     ki_fill(row, text, &q, first, &fnv);
     if (g_ki_listed && first == g_ki_first && fnv == g_ki_rows_fnv && g_ki_slot && g_ki_needs) *g_ki_needs = 1;
     else ki_again(now);
@@ -3252,9 +3262,11 @@ static int ki_pick(unsigned long now) {
     struct cpl_queue q;
     if (!ki_list_on(&g_ki_list, now) || !cicplay_queue(&q)) return 0;
     g_ki_list.on = 0;
-    if (g_ki_list.at == q.index || g_ki_list.at >= q.count) return 0;
-    clog_val("cluster list: queue, entry picked", g_ki_list.at);
-    return g_cp_input(CICPLAY_IN_QUEUE, g_ki_list.at, 0) == 0;
+    if (g_ki_list.at == 0) { clog("cluster list: back row picked, list closed"); ki_again(now); return 1; }
+    int entry = g_ki_list.at - 1;
+    if (entry == q.index || entry >= q.count) return 0;
+    clog_val("cluster list: queue, entry picked", entry);
+    return g_cp_input(CICPLAY_IN_QUEUE, entry, 0) == 0;
 }
 /* HMI thread, every tick. */
 static void ki_tick(long now) {

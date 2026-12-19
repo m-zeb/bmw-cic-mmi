@@ -105,7 +105,8 @@ With `mfl_wheel=list` in `buttons.txt` and the switch `CPLSET/queue.on` the same
 (where the code that sends the list's position and style is that of `B1107-501-1123B` too, and the two are found beside
 the list in the car's memory; `plugin.log` says so: `cluster track: the queue as a list`, `cluster list: position and style`), in
 the look of the car's own track lists: the scroll wheel moves the mark, a push plays the marked track, and the track that
-plays has the tick. Left alone for a few seconds, the list goes back to the track's three lines. `queue.on` makes CarPlay
+plays has the tick. The first row is "<< Back": a push on it closes the list. Left alone for a few seconds, the list goes
+back to the track's three lines. `queue.on` makes CarPlay
 ask the phone for its queue and offer to set its position (iAP2 `0x5003`); a phone that refuses the identification with
 that gets it again without, and where an app has no queue, or the checks above do not hold, the wheel skips as with
 `mfl_wheel=skip`. Both parts are tested in `B1107-501-1123B` only; reports from other builds are welcome.
