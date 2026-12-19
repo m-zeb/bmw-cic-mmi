@@ -105,10 +105,23 @@ With `mfl_wheel=list` in `buttons.txt` and the switch `CPLSET/queue.on` the same
 (where the code that sends the list's position and style is that of `B1107-501-1123B` too, and the two are found beside
 the list in the car's memory; `plugin.log` says so: `cluster track: the queue as a list`, `cluster list: position and style`), in
 the look of the car's own track lists: the scroll wheel moves the mark, a push plays the marked track, and the track that
-plays has the tick. Left alone for a few seconds, the list goes back to the track's three lines. `queue.on` makes CarPlay
+plays has the tick. The first row is "<< Back": a push on it closes the list. Left alone for a few seconds, the list goes
+back to the track's three lines. `queue.on` makes CarPlay
 ask the phone for its queue and offer to set its position (iAP2 `0x5003`); a phone that refuses the identification with
 that gets it again without, and where an app has no queue, or the checks above do not hold, the wheel skips as with
 `mfl_wheel=skip`. Both parts are tested in `B1107-501-1123B` only; reports from other builds are welcome.
+
+With `mfl_wheel=list`, the same list also does two things for the phone:
+
+- **Recent calls** (switch `CPLSET/calls-list.on`): the steering-wheel phone button, with no call, puts the phone's recent
+  calls in the list for a while (and opens CarPlay's phone app if CarPlay is on the screen). The wheel moves the mark, a
+  push calls the marked one; left alone, the list goes back to the songs. Missed calls start with "Missed: ", or with
+  `CPLSET/calls-mark.txt` holding `1` "M: ", `2` nothing. CarPlay asks the phone for its recents (iAP2 `0x4170`, at most
+  12) and calls with `0x415A`; a phone that refuses the identification with these gets it again without them.
+- **An incoming call**: while it rings, the list is the caller, "Accept" and "Decline"; a turn of the wheel brings it up,
+  a push on the caller or Accept answers, on Decline declines (one answer per call).
+
+Names and numbers are never logged.
 
 What the apps give (iPhone 16 Pro Max, iOS 27.2.1, December 2026):
 

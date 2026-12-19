@@ -21,6 +21,10 @@ enum {
 
     IAP2_MSG_START_CALL_STATE_UPDATES = 0x4154,
     IAP2_MSG_CALL_STATE_UPDATE = 0x4155,
+    IAP2_MSG_INITIATE_CALL = 0x415A,
+    IAP2_MSG_START_LIST_UPDATES = 0x4170,    /* the recent calls (calls-list.on, iap2_recents) */
+    IAP2_MSG_LIST_UPDATE = 0x4171,
+    IAP2_MSG_STOP_LIST_UPDATES = 0x4172,
     IAP2_MSG_STOP_CALL_STATE_UPDATES = 0x4156,
     IAP2_MSG_START_COMMUNICATIONS_UPDATES = 0x4157,
     IAP2_MSG_COMMUNICATIONS_UPDATE = 0x4158,
@@ -135,5 +139,9 @@ int iap2_parse_wireless_carplay_update(const uint8_t *body, size_t len);
  * is returned as "". Returns 0, or -1 if malformed. */
 int iap2_parse_device_transport_identifier(const uint8_t *body, size_t len, char *bluetooth,
                                            size_t bluetooth_size, char *usb, size_t usb_size);
+
+/* calls-list.on: StartListUpdates for the recent calls (at most max entries), and InitiateCall to a number. */
+void iap2_build_recents_start(struct iap2_buf *b, int max);
+void iap2_build_initiate_call(struct iap2_buf *b, const char *number);
 
 #endif

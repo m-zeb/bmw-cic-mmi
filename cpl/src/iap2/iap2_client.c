@@ -249,11 +249,16 @@ static struct outcome identify(struct link_run *run)
             LOGI(run->tag, "iap2 rx=0x1d02 identification-accepted");
             if (iap2_queue_jump == 1)
                 iap2_queue_jump = 2;
+            if (iap2_recents == 1)
+                iap2_recents = 2;
             return CONTINUE;
         case IAP2_MSG_IDENTIFICATION_REJECTED:
-            if (iap2_queue_jump > 0) {       /* again without what is not needed */
-                iap2_queue_jump = -1;
-                LOGW(run->tag, "iap2 identification again without 0x5003");
+            if (iap2_queue_jump > 0 || iap2_recents > 0) {   /* again without what is not needed */
+                if (iap2_queue_jump > 0)
+                    iap2_queue_jump = -1;
+                if (iap2_recents > 0)
+                    iap2_recents = -1;
+                LOGW(run->tag, "iap2 identification again without 0x5003 and the recent calls");
                 struct outcome again = send_identification(run, deadline);
                 if (again.done)
                     return again;
@@ -391,6 +396,15 @@ static struct outcome send_subscriptions(struct link_run *run)
         if (sent.done)
             return sent;
         LOGI(run->tag, "iap2 tx=0x%04x %s", id, iap2_message_name(id));
+    }
+    if (iap2_recents == 2 && run->link != IAP2_LINK_BLUETOOTH) {
+        struct iap2_buf body;
+        iap2_buf_init(&body);
+        iap2_build_recents_start(&body, 12);
+        struct outcome sent = send_message(run, IAP2_MSG_START_LIST_UPDATES, &body, remaining_ms(run, 0));
+        if (sent.done)
+            return sent;
+        LOGI(run->tag, "iap2 tx=0x4170 start-list-updates (recent calls, 12)");
     }
     return CONTINUE;
 }
@@ -1066,4 +1080,14 @@ void iap2_client_stop(struct iap2_client *c)
         }
     }
     client_free(c);
+}
+
+int iap2_initiate_call(struct iap2_client *c, const char *number)
+{
+    struct iap2_buf body;
+    if (!c || !number || !number[0] || iap2_recents != 2)
+        return -1;
+    iap2_buf_init(&body);
+    iap2_build_initiate_call(&body, number);
+    return send_outside(c, IAP2_MSG_INITIATE_CALL, &body);
 }

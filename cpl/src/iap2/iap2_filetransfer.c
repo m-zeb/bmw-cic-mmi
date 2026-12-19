@@ -14,6 +14,7 @@
 
 void (*iap2_queue_probe)(int type, const uint8_t *data, size_t len);
 volatile int iap2_queue_jump;
+volatile int iap2_recents;
 
 void iap2_ft_init(struct iap2_ft_receiver *r)
 {

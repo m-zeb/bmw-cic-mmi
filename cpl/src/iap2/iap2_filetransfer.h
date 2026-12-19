@@ -57,6 +57,9 @@ extern void (*iap2_queue_probe)(int type, const uint8_t *data, size_t len);
 /* Going to an entry of the queue (0x5003), which the identification has to list: 0 not offered, 1 offered, 2 the phone took
  * it, -1 the phone refused the identification with it (the next one goes without). Set with iap2_queue_probe. */
 extern volatile int iap2_queue_jump;
+/* The recent calls and placing a call (0x4170/0x4171/0x4172, 0x415A), the same way: 0 not offered, 1 offered, 2 the phone
+ * took it, -1 refused (the next identification goes without). Set from calls-list.on before a link starts. */
+extern volatile int iap2_recents;
 
 void iap2_ft_init(struct iap2_ft_receiver *r);
 void iap2_ft_clear(struct iap2_ft_receiver *r);
