@@ -97,7 +97,8 @@ If `CHmiApplicationManager` cannot be resolved at runtime, `menu` and any `cic_h
 With the switch `CPLSET/arrows.on` (an empty file) the instrument cluster shows the next turn of the phone's route: an
 arrow, the distance and its unit, in the place where BMW's own navigation shows its arrow. The phone sends the route as
 iAP2 route guidance; nothing is read from the picture. Tested with Apple Maps only, in one car (F11, CIC with
-Professional navigation, HmiMain `B1107-501-1123B`, the standard instrument cluster, left-hand traffic).
+Professional navigation, HmiMain `B1107-501-1123B`, the standard instrument cluster, left-hand traffic) and in an
+X3 F25 (CIC Professional, HmiMain `B1107-501-1123S`, 6WA instrument cluster, no head-up display).
 
 ![The arrows: one picture for each maneuver kind of the phone](docs/cluster-arrows.png)
 
@@ -113,13 +114,14 @@ The colour is the cluster's own (the same colour number as BMW's arrows); the or
 The feature checks the car before it does anything, and stays off if a check fails. No version name is asked for:
 
 1. The code of HmiMain that it calls or wraps (12 functions) must be the same bytes as in `B1107-501-1123B`, where it
-   was read. Each address is first compared with the limits of HmiMain's code, so nothing outside of it is read.
+   was read, or as in `B1107-501-1123S` (the same functions at other places; its own table, chosen when 1123S's
+   gateway function is found). Each address is first compared with the limits of HmiMain's code, so nothing outside of it is read.
 2. BMW's navigation program must be the build this was read from, and must have made the cluster's areas: their numbers
    are read from it at each Connect. Without them nothing is drawn.
 3. The channel to the cluster must be connected.
 
 `plugin.log` says what was found (`cluster arrows ready`, `cluster arrows: areas from this cluster`, `cluster arrows:
-off, ...`). In practice the checks hold in `B1107-501-1123B` and in a build with the same code at the same places;
+off, ...`). In practice the checks hold in `B1107-501-1123B`, in `B1107-501-1123S` and in a build with the same code at the same places;
 reports and logs from other builds and other instrument clusters are welcome. With `CPLSET/arrowtest.on` a left arrow
 with "2" and then a right arrow with "1" show for 12 seconds each after a Connect, without a route: a test of the
 channel that needs no drive.

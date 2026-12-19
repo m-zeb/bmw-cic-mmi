@@ -3073,6 +3073,25 @@ static const HudCode kHudCode1123B[] = {
     {0x08d07060UL, 0x52, 0xd9eec5fau},    /* the gateway's channel: open? */
     {0x08d070bcUL, 0x90, 0x0e9fcb70u},    /*                        write */
 };
+/* The same functions in B1107-501-1123S, found by the fingerprints above (same length, same bytes), except the gateway's
+ * (entry 9): its own bytes, with the same channel (+2320) and the same open / write (entries 10, 11) as in 1123B. Its
+ * "unknown function" entry is 0x08d0dd28 (1123B: 0x08d0c960); +1736 is CHUDSelection in both. */
+static const HudCode kHudCode1123S[] = {
+    {0x08ce7ce4UL, 0x3a, 0xf3ddadc0u},
+    {0x08d1fcccUL, 0x2a, 0x8bc69e75u},
+    {0x08d1b770UL, 0xc2, 0xa4112d55u},
+    {0x08d1f34cUL, 0x20, 0x86584b49u},
+    {0x08d1f1fcUL, 0x20, 0x16478591u},
+    {0x08d1b858UL, 0xa6, 0xe98ef3e2u},
+    {0x0820cc80UL, 0x14, 0xed2848d2u},
+    {0x08d17194UL, 0xe8, 0xed3900e7u},
+    {0x08c11640UL, 0x3a, 0xc10c1b1eu},
+    {0x08d094d0UL, 0x3ac, 0x6d1ef3c3u},
+    {0x08d08428UL, 0x52, 0xd9eec5fau},
+    {0x08d08484UL, 0x90, 0x0e9fcb70u},
+};
+static const HudCode* g_hud_code = kHudCode1123B;   /* the build's table, chosen in hud_install */
+static unsigned long g_hud_unknown_fn = 0x08d0c960UL;
 enum { HUD_PROXY_FN = 1736, HUD_NAV_ACTIVE = 5312, HUD_PER_TICK = 14 };
 static volatile int g_hud_ok = 0;                  /* code checked, areas found, switch on */
 static unsigned long g_hud_vptr = 0, g_hud_nav_vptr = 0;
@@ -3114,8 +3133,8 @@ extern "C" int cpl_hud_gate(void* self, unsigned own, unsigned device, unsigned 
         unsigned char m[HUD_GATE_BYTES];
         char* channel = (char*)self + HUD_GATE_CHANNEL;
         unsigned n = hud_gate_message(m, device & 0xffff, block & 255, instance & 255, fkt & 0xffff, op, data, len);
-        int ok = n && ((int (*)(void*))kHudCode1123B[10].at)(channel) &&
-                 ((int (*)(void*, const void*, unsigned))kHudCode1123B[11].at)(channel, m, n);
+        int ok = n && ((int (*)(void*))g_hud_code[10].at)(channel) &&
+                 ((int (*)(void*, const void*, unsigned))g_hud_code[11].at)(channel, m, n);
         if (ok) g_hud_kept = g_hud_kept + 1; else g_hud_lost = g_hud_lost + 1;
         return ok;
     }
@@ -3130,7 +3149,7 @@ static void hud_log(int why) {
 }
 /* HmiMain's proxy if it can send, else 0. */
 static char* hud_proxy() {
-    char* p = (char*)((void* (*)(int))kHudCode1123B[0].at)(0);
+    char* p = (char*)((void* (*)(int))g_hud_code[0].at)(0);
     if (!p || *(unsigned long*)p != g_hud_vptr) { hud_log(4); return 0; }
     char* fn = p + HUD_PROXY_FN;
     if (*(char**)(fn + 20) != p || *(int*)(p + 88) != 2 || !*(void**)(p + 52)) { hud_log(5); return 0; }
@@ -3139,8 +3158,8 @@ static char* hud_proxy() {
 static HudAddress g_hud_bmw_at;                    /* BMW's navigation's address of the cluster */
 static int hud_send(char* fn, const HudCmd* c) {
     unsigned long m[16] = {0};
-    ((void (*)(void*, int))kHudCode1123B[1].at)(m, -1);
-    int ok = ((int (*)(void*, void*, int))kHudCode1123B[2].at)(fn, m, 6);
+    ((void (*)(void*, int))g_hud_code[1].at)(m, -1);
+    int ok = ((int (*)(void*, void*, int))g_hud_code[2].at)(fn, m, 6);
     unsigned char* h = (unsigned char*)m;
     if (g_logs && !g_hud_logged) {
         g_hud_logged = 1;
@@ -3155,19 +3174,19 @@ static int hud_send(char* fn, const HudCmd* c) {
             h[5] = (unsigned char)g_hud_bmw_at.instance;
         }
         *(unsigned short*)(h + 6) = c->fkt;
-        ok = ((int (*)(void*, unsigned))kHudCode1123B[3].at)(m, (unsigned)c->b[0] << 8 | c->b[1]);      /* the area */
-        for (int i = 2; ok && i < c->len; ++i) ok = ((int (*)(void*, unsigned))kHudCode1123B[4].at)(m, c->b[i]);
-        if (ok) ok = ((int (*)(void*, void*))kHudCode1123B[5].at)(fn, m);
+        ok = ((int (*)(void*, unsigned))g_hud_code[3].at)(m, (unsigned)c->b[0] << 8 | c->b[1]);      /* the area */
+        for (int i = 2; ok && i < c->len; ++i) ok = ((int (*)(void*, unsigned))g_hud_code[4].at)(m, c->b[i]);
+        if (ok) ok = ((int (*)(void*, void*))g_hud_code[5].at)(fn, m);
         if (ok) g_hud_sent = g_hud_sent + 1;
     } else ok = 0;
-    ((void (*)(void*))kHudCode1123B[6].at)(m);
+    ((void (*)(void*))g_hud_code[6].at)(m);
     return ok;
 }
 /* BMW's own guidance: 1 on, 0 off, -1 not known. Asked of the navigation BMW's menus use, and of the one the GPS data
  * comes from if that is another: on in either is on. */
 static int hud_bmw() {
     static int told = 0;
-    void* nav[2] = {((void* (*)(int))kHudCode1123B[8].at)(0), g_nav_obj};
+    void* nav[2] = {((void* (*)(int))g_hud_code[8].at)(0), g_nav_obj};
     int state = -1, seen = 0;
     for (int i = 0; i < 2; ++i) {
         if (!nav[i] || (i && nav[1] == nav[0])) continue;
@@ -3339,7 +3358,7 @@ static void hud_tick(long now) {
     static int checked = 0;
     if (g_logs && !checked) {                              /* once: the channel's state, whatever BMW's guidance says */
         checked = 1;
-        char* p = (char*)((void* (*)(int))kHudCode1123B[0].at)(0);
+        char* p = (char*)((void* (*)(int))g_hud_code[0].at)(0);
         char b[120]; unsigned n = put_str(b, 0, "cluster arrows: channel found="); n = put_int(b, n, p != 0);
         if (p) {
             int known = *(unsigned long*)p == g_hud_vptr;
@@ -3402,10 +3421,17 @@ static void hud_install(void* self) {
     unsigned long* nt = (unsigned long*)dlsym(self, "_ZTVN14CPxyNavigation18CRG_GuidanceActiveE");
     unsigned long* gt = (unsigned long*)dlsym(self, "_ZTV14CSvcPlatformHB");
     unsigned long lo = (unsigned long)dlsym(self, "_btext"), hi = (unsigned long)dlsym(self, "_fini");
-    int ok = vt && nt && gt && lo && hi > lo && (g_hud_slot || vt[11] == 0x08d0c960UL) && (g_hud_gate_slot || gt[18] == kHudCode1123B[9].at);
+    /* The table of the build that runs: 1123S if its gateway is there, else 1123B's (whose fingerprints then decide). */
+    if (!g_hud_slot && !g_hud_gate_slot) {
+        int s = gt && lo && hud_code_in(kHudCode1123S[9].at, kHudCode1123S[9].bytes, lo, hi) &&
+                hud_fnv((const unsigned char*)kHudCode1123S[9].at, kHudCode1123S[9].bytes) == kHudCode1123S[9].fnv;
+        g_hud_code = s ? kHudCode1123S : kHudCode1123B; g_hud_unknown_fn = s ? 0x08d0dd28UL : 0x08d0c960UL;
+        clog(s ? "cluster arrows: the code of B1107-501-1123S" : "cluster arrows: the code of B1107-501-1123B, if it matches");
+    }
+    int ok = vt && nt && gt && lo && hi > lo && (g_hud_slot || vt[11] == g_hud_unknown_fn) && (g_hud_gate_slot || gt[18] == g_hud_code[9].at);
     for (unsigned i = 0; ok && i < IBA_N(kHudCode1123B); ++i)
-        ok = hud_code_in(kHudCode1123B[i].at, kHudCode1123B[i].bytes, lo, hi) &&
-             hud_fnv((const unsigned char*)kHudCode1123B[i].at, kHudCode1123B[i].bytes) == kHudCode1123B[i].fnv;
+        ok = hud_code_in(g_hud_code[i].at, g_hud_code[i].bytes, lo, hi) &&
+             hud_fnv((const unsigned char*)g_hud_code[i].at, g_hud_code[i].bytes) == g_hud_code[i].fnv;
     ok = ok && hud_code_in(iba_a(0x08d1ae64UL), 4, lo, hi);
     if (ok && !g_hud_slot) { g_hud_orig = vt[11]; g_hud_slot = vt + 11; *g_hud_slot = (unsigned long)&cpl_hud_unknown; }
     if (ok && !g_hud_gate_slot) { g_hud_gate_orig = gt[18]; g_hud_gate_slot = gt + 18; *g_hud_gate_slot = (unsigned long)&cpl_hud_gate; }
