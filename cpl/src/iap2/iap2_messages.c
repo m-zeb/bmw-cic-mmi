@@ -173,6 +173,44 @@ static void put_components(struct iap2_buf *b, const char *name, int with_locati
     iap2_group_end(b, group);
 }
 
+/* calls-list.on: the recent calls and placing a call, at the end of each list (room: 3 sent, 1 received). */
+static void put_recents(uint16_t *sent, size_t *sent_count, uint16_t *received, size_t *received_count)
+{
+    if (iap2_recents <= 0)
+        return;
+    sent[(*sent_count)++] = IAP2_MSG_INITIATE_CALL;
+    sent[(*sent_count)++] = IAP2_MSG_START_LIST_UPDATES;
+    sent[(*sent_count)++] = IAP2_MSG_STOP_LIST_UPDATES;
+    received[(*received_count)++] = IAP2_MSG_LIST_UPDATE;
+}
+
+/* StartListUpdates, the recents only, as luka-dev/mib2q-carplay-rgi (GPL-3, docs/cluster-and-rgi/IAP2_COMMUNICATIONS.md)
+ * read it from iOS: 0 void "available?", 1 the properties wanted (a group of voids only: 0 index, 1 number, 2 name,
+ * 3 label, 4 address book id, 5 service, 6 type, 7 time, 8 duration, 9 occurrences), 2 void "count?", 3 u16 the most
+ * entries (iOS caps a CarPlay accessory at 12), 4 u8 combine (0: each call). The phone answers with 0x4171: 0 available,
+ * 1 one entry each, 2 the count; the whole list again on every change. The answer's layout is logged, never its text. */
+void iap2_build_recents_start(struct iap2_buf *b, int max)
+{
+    size_t group;
+    uint16_t i;
+    iap2_put_void(b, 0);
+    group = iap2_group_begin(b, 1);
+    for (i = 0; i <= 9; i++)
+        iap2_put_void(b, i);
+    iap2_group_end(b, group);
+    iap2_put_void(b, 2);
+    iap2_put_u16(b, 3, (uint16_t)max);
+    iap2_put_u8(b, 4, 0);
+}
+
+/* InitiateCall to a number: 0 the type (0 = a destination), 1 the number, 2 the service (1 = telephony). */
+void iap2_build_initiate_call(struct iap2_buf *b, const char *number)
+{
+    iap2_put_u8(b, 0, 0);
+    iap2_put_string(b, 1, number);
+    iap2_put_u8(b, 2, 1);
+}
+
 void iap2_build_identification(struct iap2_buf *b, const struct iap2_wireless_config *c,
                                int with_location)
 {
@@ -185,7 +223,7 @@ void iap2_build_identification(struct iap2_buf *b, const struct iap2_wireless_co
 
     /* With location, DiPlay inserts its messages after the base lists and
      * before the wireless-only ones. */
-    uint16_t sent[IAP2_WIRELESS_MESSAGES_SENT_COUNT + 2], received[IAP2_WIRELESS_MESSAGES_RECEIVED_COUNT + 2];
+    uint16_t sent[IAP2_WIRELESS_MESSAGES_SENT_COUNT + 5], received[IAP2_WIRELESS_MESSAGES_RECEIVED_COUNT + 3];
     size_t sent_count = 0, received_count = 0;
     for (size_t i = 0; i < IAP2_WIRELESS_MESSAGES_SENT_COUNT; i++) {
         if (with_location && IAP2_WIRELESS_MESSAGES_SENT[i] == IAP2_MSG_ACCESSORY_WIFI_CONFIGURATION)
@@ -201,6 +239,7 @@ void iap2_build_identification(struct iap2_buf *b, const struct iap2_wireless_co
     }
     if (iap2_queue_jump > 0)
         sent[sent_count++] = IAP2_MSG_SET_NOW_PLAYING_INFORMATION;
+    put_recents(sent, &sent_count, received, &received_count);
     put_identity(b, &id, sent, sent_count, received, received_count, 0);
 
     /* Parameter names in the two transport groups are DiPlay's catalog names. */
@@ -231,7 +270,7 @@ void iap2_build_identification_wired(struct iap2_buf *b, const struct iap2_wired
                                 c->serial,   c->firmware_version, c->hardware_version,
                                 c->language, c->ea_protocol};
     /* Here the location messages simply go at the end of each list. */
-    uint16_t sent[IAP2_WIRED_MESSAGES_SENT_COUNT + 2], received[IAP2_WIRED_MESSAGES_RECEIVED_COUNT + 2];
+    uint16_t sent[IAP2_WIRED_MESSAGES_SENT_COUNT + 5], received[IAP2_WIRED_MESSAGES_RECEIVED_COUNT + 3];
     size_t sent_count = IAP2_WIRED_MESSAGES_SENT_COUNT;
     size_t received_count = IAP2_WIRED_MESSAGES_RECEIVED_COUNT;
     memcpy(sent, IAP2_WIRED_MESSAGES_SENT, sizeof(IAP2_WIRED_MESSAGES_SENT));
@@ -243,6 +282,7 @@ void iap2_build_identification_wired(struct iap2_buf *b, const struct iap2_wired
     }
     if (iap2_queue_jump > 0)
         sent[sent_count++] = IAP2_MSG_SET_NOW_PLAYING_INFORMATION;
+    put_recents(sent, &sent_count, received, &received_count);
     put_identity(b, &id, sent, sent_count, received, received_count, 2);
 
     size_t group = iap2_group_begin(b, 16); /* USBHostTransport */

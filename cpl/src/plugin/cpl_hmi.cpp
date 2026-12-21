@@ -128,6 +128,8 @@ int cicplay_call_state(void);
 unsigned cicplay_now_playing(char*, unsigned, char*, unsigned, char*, unsigned);
 int cicplay_queue(struct cpl_queue*);
 int cicplay_queue_title(int, char*, unsigned);
+int cicplay_calls(int on);
+int cicplay_ringing(void);
 }
 
 namespace {
@@ -2983,7 +2985,12 @@ static unsigned long g_rol_orig[2] = {0, 0};       /* kept after restore: a call
 static Roller g_rol;                               /* .bss */
 static KeyQuiet g_rol_q[2];
 static int g_rol_logged = 0;
+/* The recent calls (calls-list.on) and an incoming call's rows in the wheel list (cicplay_calls, cicplay_ringing). */
+static int g_calls_shown = 0;           /* the phone button put the recent calls in the wheel list */
+static int g_ring_list;                 /* the wheel list was opened for an incoming call */
+static int g_ring_picked;               /* a row was picked: the list is not opened again for this call */
 static int roller_source_ok() {
+    if (g_ring_list) return g_cp_input && g_cp_busy && g_cp_busy() && g_ent_seen && !g_ent_gone_ms && !g_key_held;
     return g_cp_input && g_cp_busy && g_cp_busy() && media_held() && g_ent_seen && !g_ent_gone_ms && g_v.st == V_IDLE &&
            !g_key_held;
 }
@@ -3084,7 +3091,10 @@ static int g_ki_list_ok = 0;                       /* the queue can be shown, as
 static unsigned long g_ki_vptr[3];                 /* what a content, position and info object begins with */
 static int g_ki_1123b = 0;                         /* the build all of this was read in: where the three are is known */
 static char* g_ki_content = 0;                     /* the content object beside which position and info were found */
-static int ki_source_ok() { return g_cp_busy && g_cp_busy() && media_held() && g_ent_seen && !g_ent_gone_ms && g_v.st == V_IDLE; }
+static int ki_source_ok() {
+    if (g_ring_list) return g_cp_busy && g_cp_busy() && g_ent_seen && !g_ent_gone_ms;   /* the call has the sound, not the list */
+    return g_cp_busy && g_cp_busy() && media_held() && g_ent_seen && !g_ent_gone_ms && g_v.st == V_IDLE;
+}
 static unsigned ki_put(char* t, unsigned n, const KiChar* c, int len) {
     t[n++] = '"';
     for (int i = 0; i < len && i < 48; ++i) t[n++] = c[i] >= 0x20 && c[i] < 0x7f ? (char)c[i] : c[i] == 10 ? '|' : '?';
@@ -3094,9 +3104,13 @@ static unsigned ki_put(char* t, unsigned n, const KiChar* c, int len) {
  * content in the same update, stay as we set them and are put back when the next update begins, unless HmiMain has set them
  * anew by then. */
 static int g_ki_first = -1; static unsigned g_ki_rows_fnv = 0;
-static struct { int on; unsigned short was[3], ours[3]; int style; } g_ki_kept;
+static struct { int on; unsigned short was[3], ours[3]; int style; int fmt_on, fmt_was; } g_ki_kept;
 static unsigned short* ki_position() { return (unsigned short*)(g_ki_content + KI_TO_POSITION + 58); }
 static int* ki_style() { return (int*)(g_ki_content + KI_TO_INFO + 80); }
+/* KIListInfo +60, the list's format: 8 is BMW's phone list (the handset on top), as tried in the car (formats 0-12 in turn:
+ * 1, 2, 5 the radio's antenna, 3, 4, 6, 7 the music note, 8 and 9 the handset, 10 voice; 11, 12 no list at all). */
+enum { KI_PHONE_FORMAT = 8 };
+static int* ki_format() { return (int*)(g_ki_content + KI_TO_INFO + 60); }
 /* The AUX list is being sent from self: are its position and info where they were read? Asked once; a car where they are
  * not has no list from then on (the wheel skips). */
 static int ki_list_here(char* self) {
@@ -3108,6 +3122,8 @@ static int ki_list_here(char* self) {
     return how != 0;
 }
 static void ki_put_back() {
+    if (g_ki_kept.fmt_on && g_ki_content && *ki_format() == KI_PHONE_FORMAT) *ki_format() = g_ki_kept.fmt_was;
+    g_ki_kept.fmt_on = 0;
     if (!g_ki_kept.on || !g_ki_content) { g_ki_kept.on = 0; return; }
     unsigned short* p = ki_position();
     if (p[0] == g_ki_kept.ours[0] && p[1] == g_ki_kept.ours[1] && p[2] == g_ki_kept.ours[2]) {
@@ -3116,17 +3132,31 @@ static void ki_put_back() {
     }
     g_ki_kept.on = 0;
 }
-/* Fills rows and texts; returns how many. *fnv changes when one of them does. */
+/* Fills rows and texts; returns how many. *fnv changes when one of them does.
+ * The list's entries: 0 is a "<< Back" row, then the queue: entry v is the queue's v - 1. Pushed on the back row, the list
+ * closes. A text row: a symbol row of BMW's own kind (type 3) shows as an empty line in this list style. */
+/* 1: entry 0 is the back row. Not with the recent calls or a call's rows: that list goes by itself. */
+static int ki_back() { return !g_calls_shown; }
 static int ki_fill(KiRow* row, KiText* text, const struct cpl_queue* q, int first, unsigned* fnv) {
-    int n = q->count - first < KI_ROWS ? q->count - first : KI_ROWS;
-    *fnv = (unsigned)first * 31u + (unsigned)q->count;
+    int back = ki_back();
+    int count = q->count + back;
+    int n = count - first < KI_ROWS ? count - first : KI_ROWS;
+    *fnv = (unsigned)first * 31u + (unsigned)count;
     for (int i = 0; i < n; ++i) {
+        if (back && first + i == 0) {
+            int len = ki_text(&text[i], "<< Back");
+            KiRow r = {1, 0, 1, 0, 1, text[i].c, 0};
+            row[i] = r;
+            *fnv = *fnv * 16777619u ^ ki_fnv((const unsigned char*)text[i].c, (unsigned)len * sizeof(KiChar));
+            continue;
+        }
         char title[128], entry[128];
-        cicplay_queue_title(first + i, title, sizeof title);
-        ki_entry(entry, sizeof entry, first + i, title);
+        cicplay_queue_title(first + i - back, title, sizeof title);
+        ki_entry(entry, sizeof entry, first + i - back, title);
         int len = ki_text(&text[i], entry);
-        if (!len) { ki_entry(entry, sizeof entry, first + i, ""); len = ki_text(&text[i], entry); }   /* only letters the cluster does not have */
+        if (!len) { ki_entry(entry, sizeof entry, first + i - back, ""); len = ki_text(&text[i], entry); }   /* only letters the cluster does not have */
         KiRow r = {(unsigned short)(first + i + 1), 0, 1, 0, 1, text[i].c, 0};
+        if (g_ring_list && first + i == 0) r.format1 = 1;   /* the caller while it rings: dim, as in BMW's own call list */
         row[i] = r;
         *fnv = *fnv * 16777619u ^ ki_fnv((const unsigned char*)text[i].c, (unsigned)len * sizeof(KiChar));
     }
@@ -3136,13 +3166,15 @@ static int ki_send_list(void* self, unsigned pos, unsigned dev, unsigned x, cons
     static KiText text[KI_ROWS]; static KiRow row[KI_ROWS];
     unsigned char* rows = (unsigned char*)self + 60; KiRow** at = (KiRow**)((char*)self + 64);
     unsigned char rows_was = *rows; KiRow* at_was = *at;
-    g_ki_first = ki_first(g_ki_first, g_ki_list.at, q->count);
+    int back = ki_back();
+    g_ki_first = ki_first(g_ki_first, g_ki_list.at, q->count + back);
     int n = ki_fill(row, text, q, g_ki_first, &g_ki_rows_fnv);
     unsigned short* p = ki_position();
     for (int i = 0; i < 3; ++i) g_ki_kept.was[i] = p[i];
-    g_ki_kept.ours[0] = (unsigned short)q->count; g_ki_kept.ours[1] = (unsigned short)(q->index + 1); g_ki_kept.ours[2] = (unsigned short)(g_ki_list.at + 1);
+    g_ki_kept.ours[0] = (unsigned short)(q->count + back); g_ki_kept.ours[1] = (unsigned short)(q->index >= 0 ? q->index + 1 + back : 0); g_ki_kept.ours[2] = (unsigned short)(g_ki_list.at + 1);
     for (int i = 0; i < 3; ++i) p[i] = g_ki_kept.ours[i];
     g_ki_kept.style = *ki_style(); *ki_style() = KI_STYLE; g_ki_kept.on = 1;
+    if (g_calls_shown) { g_ki_kept.fmt_was = *ki_format(); *ki_format() = KI_PHONE_FORMAT; g_ki_kept.fmt_on = 1; }   /* calls: BMW's phone look */
     *rows = (unsigned char)n; *at = row;
     int rc = g_ki_orig(self, pos, dev, x);
     if (*at == row) { *rows = rows_was; *at = at_was; }
@@ -3199,7 +3231,7 @@ static int ki_send(void* self, unsigned pos, unsigned dev, unsigned x) {
     g_ki_listed = 0;
     if (here && number && ki_list_on(&g_ki_list, (unsigned long)mono_ms()) && cicplay_queue(&q)) {
         g_ki_listed = 1; g_ki_shown = number; g_ki_ms = (unsigned long)mono_ms();
-        if (g_ki_list.at >= q.count) g_ki_list.at = q.count - 1;
+        if (g_ki_list.at > q.count - 1 + ki_back()) g_ki_list.at = q.count - 1 + ki_back();
         return ki_send_list(self, pos, dev, x, &q);
     }
     g_ki_first = -1;
@@ -3237,11 +3269,13 @@ static void ki_again(unsigned long now) {
 static int ki_turn(int down, unsigned long now) {
     struct cpl_queue q;
     if (!cicplay_queue(&q)) return 0;
-    ki_list_step(&g_ki_list, down, q.index, q.count, now);
+    if (g_calls_shown && !g_ring_list) cicplay_calls(1);   /* the recent calls stay while the wheel turns */
+    int back = ki_back();                                  /* entry 0: the back row, with the songs */
+    ki_list_step(&g_ki_list, down, q.index >= 0 ? q.index + back : back, q.count + back, now);
     if (g_logs && g_ki_logged < 120) { ++g_ki_logged; clog_val("cluster list: queue, marked entry", g_ki_list.at); }
     /* The same rows on the cluster already: only the mark moves, as in BMW's own list, without a new list number. */
     static KiText text[KI_ROWS]; static KiRow row[KI_ROWS]; unsigned fnv;
-    int first = ki_first(g_ki_first, g_ki_list.at, q.count);
+    int first = ki_first(g_ki_first, g_ki_list.at, q.count + back);
     ki_fill(row, text, &q, first, &fnv);
     if (g_ki_listed && first == g_ki_first && fnv == g_ki_rows_fnv && g_ki_slot && g_ki_needs) *g_ki_needs = 1;
     else ki_again(now);
@@ -3252,13 +3286,44 @@ static int ki_pick(unsigned long now) {
     struct cpl_queue q;
     if (!ki_list_on(&g_ki_list, now) || !cicplay_queue(&q)) return 0;
     g_ki_list.on = 0;
-    if (g_ki_list.at == q.index || g_ki_list.at >= q.count) return 0;
-    clog_val("cluster list: queue, entry picked", g_ki_list.at);
-    return g_cp_input(CICPLAY_IN_QUEUE, g_ki_list.at, 0) == 0;
+    int back = ki_back();
+    if (back && g_ki_list.at == 0) { clog("cluster list: back row picked, list closed"); ki_again(now); return 1; }
+    if (g_calls_shown && !g_ring_list) cicplay_calls(0);
+    g_calls_shown = 0;                                     /* cicplay_input takes the calls or the songs, as the list showed */
+    if (g_ring_list) g_ring_picked = 1;                    /* one answer per call: a second push is not taken as another */
+    int entry = g_ki_list.at - back;
+    if (entry < 0 || entry == q.index || entry >= q.count) return 0;
+    clog_val("cluster list: queue, entry picked", entry);
+    return g_cp_input(CICPLAY_IN_QUEUE, entry, 0) == 0;
+}
+/* HMI thread, every tick: an incoming call puts the caller, Accept and Decline in the wheel list while it rings (with
+ * mfl_wheel=list). HmiMain shows the list when the wheel is turned. */
+static void ring_tick(unsigned long now) {
+    int ring = g_cp_busy && g_cp_busy() && cicplay_ringing() && btn_cfg()->action[CPL_BTN_MFL_WHEEL] == CPL_ACT_LIST;
+    if (ring && !g_ring_list) {
+        g_ring_list = 1; g_calls_shown = 1;
+        g_ki_list.on = 1; g_ki_list.at = 1; g_ki_list.ms = now;   /* the mark on Accept */
+        clog("call ringing: Accept / Decline in the wheel list");
+        ki_again(now);
+        g_ring_picked = 0;
+    } else if (ring && !g_ring_picked) {
+        g_calls_shown = 1;
+        g_ki_list.on = 1; g_ki_list.ms = now;              /* stays while it rings */
+    }
+    if (!ring && g_ring_list) {
+        g_ring_list = 0; g_calls_shown = 0; g_ki_list.on = 0;
+        clog("call ringing over: the wheel list as before");
+        ki_again(now);
+    }
 }
 /* HMI thread, every tick. */
 static void ki_tick(long now) {
-    if (g_ki_listed && !ki_list_on(&g_ki_list, (unsigned long)now)) { g_ki_listed = 0; ki_again((unsigned long)now); }
+    ring_tick((unsigned long)now);
+    if (g_ki_listed && !ki_list_on(&g_ki_list, (unsigned long)now)) {
+        g_ki_listed = 0;
+        if (g_calls_shown && !g_ring_list) { cicplay_calls(0); g_calls_shown = 0; clog("recent calls: list closed by itself"); }
+        ki_again((unsigned long)now);
+    }
     if (!g_ki_slot || !g_ki_shown || !g_ki_needs || !g_ki_vis) return;
     if ((unsigned long)now - g_ki_ms > (unsigned long)KI_LIST_UP_MS || !ki_source_ok()) { g_ki_shown = 0; return; }
     char title[128];
@@ -3340,7 +3405,8 @@ static int btn_act_ready(int act) {
     if (!g_cp_input) return 0;
     if (act == CPL_ACT_SIRI) return voice_lib() && voice_session() && (g_live_disp || g_v.st != V_IDLE);
     if (!g_cp_busy || !g_cp_busy()) return 0;
-    if (act == CPL_ACT_CALL) return tel_call_state() != CPL_CALL_IDLE || (g_live_disp && !g_cam);
+    if (act == CPL_ACT_CALL) return tel_call_state() != CPL_CALL_IDLE || (g_live_disp && !g_cam)
+                                    || (cicplay_calls(-1) > 0 && !g_cam);   /* the recent calls in the cluster */
     if (act == CPL_ACT_CALL_ONLY) return tel_call_state() != CPL_CALL_IDLE;
     if (act == CPL_ACT_CALL_ACCEPT || act == CPL_ACT_CALL_END || act == CPL_ACT_MUTE)
         return tel_call_state() != CPL_CALL_IDLE || (g_live_disp && !g_cam);
@@ -3369,6 +3435,14 @@ static void mfl_btn_release_held(MflBtnState* st, const char* tag, const char* w
         n = put_str(b, n, why); n = put_str(b, n, "), rc"); b[n] = 0; clog_val(b, rc);
     }
 }
+/* The phone button, no call: the wheel list shows the phone's recent calls for a while (calls-list.on); the wheel moves the
+ * mark, a push calls the marked one; left alone, the list goes back to the songs. */
+static void calls_list_open() {
+    int n = cicplay_calls(1);
+    g_calls_shown = n > 0;
+    /* open at once, the first call marked: the list the cluster shows next is the calls, not BMW's song rows */
+    if (n > 0) { g_ki_list.on = 1; g_ki_list.at = 0; g_ki_list.ms = (unsigned long)mono_ms(); clog_val("recent calls: in the wheel list, entries", n); ki_again((unsigned long)mono_ms()); }
+}
 static void mfl_btn_press(MflBtnState* st, int btn_id, const char* tag) {
     int act = (int)btn_cfg()->action[btn_id];
     st->swallowed = 1;
@@ -3388,8 +3462,11 @@ static void mfl_btn_press(MflBtnState* st, int btn_id, const char* tag) {
             if (rc == 0) st->held_btn_p1 = AP_BUTTON_CALL_ACCEPT + 1;
             clog_btn_action(tag, "call_accept", "down", rc);
         } else if (act == CPL_ACT_CALL) {
-            int rc = g_cp_input(CICPLAY_IN_REQUEST_UI, CPL_UI_PHONE, 0);
-            clog_btn_action(tag, "phone", "", rc);
+            if (g_live_disp) {                             /* CarPlay on the screen: its phone app too */
+                int rc = g_cp_input(CICPLAY_IN_REQUEST_UI, CPL_UI_PHONE, 0);
+                clog_btn_action(tag, "phone", "", rc);
+            }
+            calls_list_open();
         }
         return;
     }
@@ -3699,6 +3776,7 @@ static int tui_key_hook(void* self, unsigned key, int pressed, int is_long, int*
         sl.swallowed = 1;
         int rc = g_cp_input(CICPLAY_IN_REQUEST_UI, CPL_UI_PHONE, 0);
         clog_btn_action(bname, "phone", "", rc);
+        calls_list_open();
         return 1;
     }
     int ui_id = btn_action_ui(act);

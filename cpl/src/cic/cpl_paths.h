@@ -124,6 +124,10 @@
  * off until the Auto-open button is pressed. */
 #define CPL_AUTO_OFF CPL_DIR "/autostart.off"
 #define CPL_QUEUE_ON CPL_DIR "/queue.on" /* exists = the phone is asked for its playback queue (mfl_wheel=list) */
+/* exists = the phone's recent calls in the steering-wheel list: the phone button, then the wheel; a push calls. */
+#define CPL_CALLS_LIST_ON CPL_DIR "/calls-list.on"
+/* The recent calls' missed mark: 0 "Missed: " (default), 1 "M: ", 2 none; read at each Connect. */
+#define CPL_CALLS_MARK_TXT CPL_DIR "/calls-mark.txt"
 #define CPL_AUTO_MARK CPL_DIR "/autostart.run"
 #define CPL_AUTO_DELAY_S                                                       \
   20 /* watcher armed at the earliest this long after plugin create */

@@ -69,6 +69,7 @@
 #include "cpl_name.h"
 #include "cpl_oem_icon.h"
 #include "iap2/iap2.h"
+#include "iap2/iap2_messages.h"
 #include "net/cp_net.h"
 #include "audio.h"
 #include "audio_dra300.h"
@@ -1328,11 +1329,188 @@ unsigned cicplay_now_playing(char *title, unsigned title_cap, char *artist, unsi
     pthread_mutex_unlock(&g_np_lock);
     return n;
 }
-/* The queue that track is in. 1: there is one, with a known place in it, and the phone lets us go to another entry. */
+/* ---- the phone's recent calls (calls-list.on): the steering-wheel list shows them after the phone button, a push calls ---- */
+enum { RC_MAX = 20, RC_CALLS_MS = 30000 };
+struct rc_entry {
+    char name[64], number[40];
+    int type;                       /* 1 incoming, 2 outgoing, 3 missed, 0 not told */
+};
+static struct rc_entry g_rc[RC_MAX];  /* g_np_lock */
+static int g_rc_n, g_rc_logged;
+static long long g_calls_ms;          /* the list shows the calls until this; g_np_lock */
+
+/* One entry: a group with the number (1) or the name (2). 1 if it was one. */
+static int rc_entry_of(const uint8_t *data, size_t len, struct rc_entry *e)
+{
+    size_t off = 0;
+    struct iap2_param p;
+    uint8_t u8;
+    memset(e, 0, sizeof(*e));
+    if (iap2_params_validate(data, len) != 0)
+        return 0;
+    while (iap2_param_next(data, len, &off, &p) == 1) {
+        if (p.id == 1)
+            iap2_param_string(&p, e->number, sizeof(e->number));
+        else if (p.id == 2)
+            iap2_param_string(&p, e->name, sizeof(e->name));
+        else if (p.id == 6 && iap2_param_u8(&p, &u8) == 0)
+            e->type = u8;
+    }
+    return e->number[0] || e->name[0];
+}
+/* Its layout for the log: the ids and lengths, never the text. */
+static unsigned rc_layout(char *t, unsigned cap, unsigned n, const uint8_t *data, size_t len, int depth)
+{
+    size_t off = 0;
+    struct iap2_param p;
+    int shown = 0;
+    while (n + 24 < cap && iap2_param_next(data, len, &off, &p) == 1) {
+        if (shown++ >= 12) { n += (unsigned)snprintf(t + n, cap - n, " ..."); break; }
+        n += (unsigned)snprintf(t + n, cap - n, " %u:%u", (unsigned)p.id, (unsigned)p.len);
+        if (depth < 2 && p.len >= 4 && iap2_params_validate(p.data, p.len) == 0 && shown <= 2) {
+            n += (unsigned)snprintf(t + n, cap - n, "{");
+            n = rc_layout(t, cap, n, p.data, p.len, depth + 1);
+            n += (unsigned)snprintf(t + n, cap - n, " }");
+        }
+    }
+    return n;
+}
+/* 0x4171 ListUpdate. Not known which parameter holds the recents, so every group that reads as an entry, or that holds such
+ * groups, counts. */
+static void rc_message(const uint8_t *body, size_t len)
+{
+    struct rc_entry got[RC_MAX], e;
+    struct iap2_param p, q;
+    size_t off = 0, off2;
+    int n = 0;
+    char t[400];
+    while (n < RC_MAX && iap2_param_next(body, len, &off, &p) == 1) {
+        if (rc_entry_of(p.data, p.len, &e)) {
+            got[n++] = e;
+            continue;
+        }
+        if (iap2_params_validate(p.data, p.len) != 0)
+            continue;
+        off2 = 0;
+        while (n < RC_MAX && iap2_param_next(p.data, p.len, &off2, &q) == 1)
+            if (rc_entry_of(q.data, q.len, &e))
+                got[n++] = e;
+    }
+    if (g_rc_logged < 6) {
+        unsigned k = (unsigned)snprintf(t, sizeof t, "recent calls: list update %u bytes, layout", (unsigned)len);
+        rc_layout(t, sizeof t, k, body, len, 0);
+        LOGI(TAG, "%s", t);
+        g_rc_logged++;
+    }
+    if (!n && g_rc_n)       /* a message without entries (counts, favourites): the list stays */
+        return;
+    pthread_mutex_lock(&g_np_lock);
+    memcpy(g_rc, got, sizeof(got[0]) * (size_t)n);
+    g_rc_n = n;
+    pthread_mutex_unlock(&g_np_lock);
+    {
+        int missed = 0, i, named = 0;
+        for (i = 0; i < n; i++) {
+            missed += got[i].type == 3;
+            named += got[i].name[0] != 0;
+        }
+        LOGI(TAG, "recent calls: %d entries (%d with a name, %d missed)", n, named, missed);
+    }
+}
+/* An incoming call (CallStateUpdate 0x4155: 1 DisplayName, 0 RemoteID, 2 Status 2 = ringing, 3 Direction 1 = incoming):
+ * the wheel list shows the caller, "Accept" and "Decline" while it rings (car test 22: BMW shows no prompt with CarPlay).
+ * The name is never logged. g_np_lock. */
+static char g_ring_name[64];
+static long long g_ring_ms;           /* rings until this (a missed update ends it after 60 s) */
+static void ring_message(const uint8_t *body, size_t len)
+{
+    struct iap2_param p;
+    size_t off = 0;
+    int status = -1, dir = 0;
+    char name[64] = "", id[64] = "";
+    while (iap2_param_next(body, len, &off, &p) == 1) {
+        if ((p.id == 0 || p.id == 1) && p.len) {
+            char *to = p.id ? name : id;
+            size_t n = p.len < 63 ? p.len : 63;
+            memcpy(to, p.data, n);
+            to[n] = 0;
+        } else if (p.id == 2 && p.len >= 1)
+            status = p.data[0];
+        else if (p.id == 3 && p.len >= 1)
+            dir = p.data[0];
+    }
+    if (status < 0)
+        return;
+    pthread_mutex_lock(&g_np_lock);
+    if (status == 2 && dir != 2) {
+        snprintf(g_ring_name, sizeof g_ring_name, "%s", name[0] ? name : id[0] ? id : "Incoming call");
+        g_ring_ms = mono_ms() + 60000;
+    } else
+        g_ring_ms = 0;
+    pthread_mutex_unlock(&g_np_lock);
+    LOGI(TAG, "call: status %d direction %d%s", status, dir, status == 2 && dir != 2 ? " -> the wheel list offers Accept / Decline" : "");
+}
+static int ring_shown(void)         /* g_np_lock */
+{
+    return g_ring_ms && mono_ms() < g_ring_ms;
+}
+/* Plugin thread: 1 while an incoming call is offered in the wheel list. */
+int cicplay_ringing(void)
+{
+    int r;
+    pthread_mutex_lock(&g_np_lock);
+    r = ring_shown();
+    pthread_mutex_unlock(&g_np_lock);
+    return r;
+}
+static int calls_shown(void)        /* g_np_lock */
+{
+    return g_rc_n > 0 && g_calls_ms && mono_ms() < g_calls_ms;
+}
+/* Plugin thread: 1 the wheel list shows the recent calls for a while (again: longer), 0 the songs again, -1 only asks.
+ * Returns how many. */
+int cicplay_calls(int on)
+{
+    int n;
+    pthread_mutex_lock(&g_np_lock);
+    n = iap2_recents == 2 ? g_rc_n : 0;
+    if (on >= 0)
+        g_calls_ms = on && n ? mono_ms() + RC_CALLS_MS : 0;
+    pthread_mutex_unlock(&g_np_lock);
+    return n;
+}
+
+/* The missed calls' mark (calls-mark.txt): 0 "Missed: ", 1 "M: ", 2 none. */
+static volatile int g_calls_mark;
+static int calls_mark_read(void)
+{
+    char b[4] = {0};
+    int f = open(CPL_CALLS_MARK_TXT, O_RDONLY);
+    if (f < 0)
+        return 0;
+    if (read(f, b, 1) != 1)
+        b[0] = '0';
+    close(f);
+    return b[0] == '1' ? 1 : b[0] == '2' ? 2 : 0;
+}
+/* The queue that track is in. 1: there is one, with a known place in it, and the phone lets us go to another entry.
+ * While a call rings, or the recent calls are up, the list is those instead. */
 int cicplay_queue(struct cpl_queue *q)
 {
     int ok, from, way;
     pthread_mutex_lock(&g_np_lock);
+    if (ring_shown()) {
+        q->index = -1;              /* the caller, Accept, Decline */
+        q->count = 3;
+        pthread_mutex_unlock(&g_np_lock);
+        return 1;
+    }
+    if (calls_shown()) {
+        q->index = -1;              /* none plays */
+        q->count = g_rc_n;
+        pthread_mutex_unlock(&g_np_lock);
+        return 1;
+    }
     npq_learn(&g_npq, g_np_title, mono_ms());
     q->index = g_npq.index;
     q->count = g_npq.count;
@@ -1352,7 +1530,14 @@ int cicplay_queue_title(int i, char *title, unsigned cap)
     title[0] = '\0';
     pthread_mutex_lock(&g_np_lock);
     way = np_station(&from);
-    if (way == NP_STEPS)
+    if (ring_shown()) {
+        if (i >= 0 && i < 3)
+            snprintf(title, cap, "%s", i == 0 ? g_ring_name : i == 1 ? "Accept" : "Decline");
+    } else if (calls_shown()) {
+        if (i >= 0 && i < g_rc_n)
+            snprintf(title, cap, "%s%s", g_rc[i].type != 3 || g_calls_mark == 2 ? "" : g_calls_mark == 1 ? "M: " : "Missed: ",
+                     g_rc[i].name[0] ? g_rc[i].name : g_rc[i].number);
+    } else if (way == NP_STEPS)
         snprintf(title, cap, "%s", i == 0 ? "Previous track" : i == 1 ? g_np_title : i == 2 ? "Next track" : "");
     else if (way == NP_LIST && i >= 0 && i < g_npq.old_n)
         snprintf(title, cap, "%s", g_npq.old[i]);
@@ -1405,7 +1590,14 @@ static void np_log_queue(const uint8_t *body, size_t len)
 static void on_iap2_message(void *user, enum iap2_link link, uint16_t id, const uint8_t *body, size_t len)
 {
     (void)user;
-    (void)link;
+    if (link != IAP2_LINK_BLUETOOTH && id == IAP2_MSG_LIST_UPDATE) {
+        rc_message(body, len);
+        return;
+    }
+    if (link != IAP2_LINK_BLUETOOTH && id == IAP2_MSG_CALL_STATE_UPDATE) {
+        ring_message(body, len);
+        return;
+    }
     if (id != 0x5001)
         return;
     np_update(body, len);
@@ -1614,6 +1806,21 @@ static void input_send(const struct input_event *e)
     if (e->kind == CICPLAY_IN_LOCATION) {
         if (g_iap2 && g_location_wanted)
             send_location(&e->loc);
+    } else if (e->kind == CICPLAY_IN_QUEUE && e->b == 2) {     /* the incoming call's row picked: caller or Accept, Decline */
+        enum airplay_button b = e->a == 2 ? AIRPLAY_BUTTON_CALL_END : AIRPLAY_BUTTON_CALL_ACCEPT;
+        int rc = g_airplay ? airplay_button(g_airplay, b, true) : -1;
+        if (g_airplay)
+            airplay_button(g_airplay, b, false);
+        LOGI(TAG, "call: %s from the wheel list, rc %d", e->a == 2 ? "declined" : "accepted", rc);
+    } else if (e->kind == CICPLAY_IN_QUEUE && e->b == 1) {     /* a recent call picked (cicplay_input) */
+        char number[40] = "";
+        int rc;
+        pthread_mutex_lock(&g_np_lock);
+        if (e->a >= 0 && e->a < g_rc_n)
+            snprintf(number, sizeof number, "%s", g_rc[e->a].number);
+        pthread_mutex_unlock(&g_np_lock);
+        rc = number[0] ? iap2_initiate_call(g_iap2, number) : -2;
+        LOGI(TAG, "recent calls: entry %d called, rc %d%s", e->a + 1, rc, rc == -2 ? " (no number)" : "");
     } else if (e->kind == CICPLAY_IN_QUEUE) {
         int from, way, act = 2;
         pthread_mutex_lock(&g_np_lock);
@@ -2009,6 +2216,14 @@ static void *worker(void *arg)
         iap2_queue_jump = iap2_queue_probe ? 1 : 0;
     LOGI(TAG, "queue: %s, going to an entry %s", iap2_queue_probe ? "asked for" : "not asked for (no queue.on)",
          iap2_queue_jump > 0 ? "offered" : iap2_queue_jump ? "refused before" : "not offered");
+    if (iap2_recents >= 0)         /* -1: a phone refused it since the CIC started */
+        iap2_recents = access(CPL_CALLS_LIST_ON, F_OK) == 0 ? 1 : 0;
+    g_calls_mark = calls_mark_read();
+    pthread_mutex_lock(&g_np_lock);
+    g_calls_ms = 0;
+    g_ring_ms = 0;
+    pthread_mutex_unlock(&g_np_lock);
+    LOGI(TAG, "recent calls: %s", iap2_recents > 0 ? "offered (calls-list.on)" : iap2_recents ? "refused before" : "not offered");
 
     static const struct iap2_callbacks icb = {
         .on_stage = on_iap2_stage,
@@ -2473,6 +2688,12 @@ int cicplay_input(int kind, int a, int b)
         e->kind = kind;
         e->a = a;
         e->b = b;
+        if (kind == CICPLAY_IN_QUEUE) {     /* the call's rows, the recent calls or the songs: as the list showed it when pushed */
+            pthread_mutex_lock(&g_np_lock);
+            e->b = ring_shown() ? 2 : calls_shown() ? 1 : 0;
+            g_calls_ms = 0;
+            pthread_mutex_unlock(&g_np_lock);
+        }
         e->at_us = il_now_us();
         if (kind == CICPLAY_IN_LOCATION) {
             e->loc.lat = a;

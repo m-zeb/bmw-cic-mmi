@@ -303,6 +303,10 @@ const char *iap2_message_name(uint16_t message_id)
     case 0x1D03: return "identification-rejected";
     case 0x4154: return "start-call-state-updates";
     case 0x4155: return "call-state-update";
+    case 0x415a: return "initiate-call";
+    case 0x4170: return "start-list-updates";
+    case 0x4171: return "list-update";
+    case 0x4172: return "stop-list-updates";
     case 0x4157: return "start-communications-updates";
     case 0x4158: return "communications-update";
     case 0x4300: return "carplay-availability";

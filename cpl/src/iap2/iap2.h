@@ -247,6 +247,8 @@ int iap2_send_location(struct iap2_client *client, const char *nmea);
 int iap2_send_queue_index(struct iap2_client *client, int index);
 /* The same: asks for what plays and its queue once more (restart: stops it first). */
 int iap2_ask_queue(struct iap2_client *client, int restart);
+/* Any thread: calls that number through the phone (iap2_recents 2). Returns 0, or -1 if it was not sent. */
+int iap2_initiate_call(struct iap2_client *client, const char *number);
 
 /* Drops the Bluetooth link once the tunnel has taken over. Does not wait;
  * on_closed(IAP2_LINK_BLUETOOTH, IAP2_CLOSE_STOPPED) follows. */

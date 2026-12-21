@@ -2,3 +2,5 @@ maxfps.txt
 autostart.off
 mirror.on
 queue.on
+calls-list.on
+calls-mark.txt
