@@ -1150,15 +1150,19 @@ static void on_iap2_closed(void *user, enum iap2_link link, enum iap2_close_reas
 }
 
 /* ---- route guidance ----
- * 0x5202: one maneuver of the route: 1 its number, 3 its kind, 8 the side of the road (1 left), 11 the way out's angle.
+ * 0x5202: one maneuver of the route: 1 its number, 3 its kind, 4 the road after it, 8 the side of the road (1 left), 11 the
+ * way out's angle.
  * 0x5201: 1 the state (0 none, 2 arrived), 10 / 11 / 12 the distance to the next maneuver (m, as text, its unit), 13 the
- * numbers of the next maneuvers. The phone sends a whole route's maneuvers again when it changes. */
+ * numbers of the next maneuvers, 19 the app that navigates, 20 whether that app gives maneuvers at all. The phone sends a
+ * whole route's maneuvers again when it changes. */
 #define RG_MANEUVERS 64
-struct rg_maneuver { uint8_t known, type, has_angle, left; int16_t angle; };
+struct rg_maneuver { uint8_t known, type, has_angle, left; int16_t angle; char road[64]; };
 static pthread_mutex_t g_rg_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct rg_maneuver g_rg[RG_MANEUVERS];
 static int g_rg_state, g_rg_next = -1, g_rg_unit;
 static char g_rg_distance[12];
+static char g_rg_app[24];
+static int g_rg_app_guides = -1;
 
 static void rg_clear(void)
 {
@@ -1167,6 +1171,8 @@ static void rg_clear(void)
     g_rg_state = g_rg_unit = 0;
     g_rg_next = -1;
     g_rg_distance[0] = '\0';
+    g_rg_app[0] = '\0';
+    g_rg_app_guides = -1;
     pthread_mutex_unlock(&g_rg_lock);
 }
 
@@ -1186,6 +1192,13 @@ static void rg_update(uint16_t id, const uint8_t *body, size_t len)
                 m->type = b;
                 m->known = 1;
             }
+            if (iap2_param_find(body, len, 4, &p) == 1 && p.len > 1 && p.data[p.len - 1] == 0) {
+                size_t n = p.len - 1 < sizeof(m->road) - 1 ? p.len - 1 : sizeof(m->road) - 1;
+                while (n && n < p.len - 1 && (p.data[n] & 0xc0) == 0x80)        /* not in the middle of a character */
+                    --n;
+                memcpy(m->road, p.data, n);
+                m->road[n] = '\0';
+            }
             if (iap2_param_find(body, len, 8, &p) == 1 && iap2_param_u8(&p, &b) == 0)
                 m->left = b == 1;
             if (iap2_param_find(body, len, 11, &p) == 1 && iap2_param_u16(&p, &v) == 0) {
@@ -1201,6 +1214,10 @@ static void rg_update(uint16_t id, const uint8_t *body, size_t len)
             g_rg_distance[0] = '\0';
         if (iap2_param_find(body, len, 12, &p) == 1 && iap2_param_u8(&p, &b) == 0)
             g_rg_unit = b;
+        if (iap2_param_find(body, len, 19, &p) == 1 && p.len > 1 && p.data[p.len - 1] == 0)
+            snprintf(g_rg_app, sizeof(g_rg_app), "%s", (const char *)p.data);
+        if (iap2_param_find(body, len, 20, &p) == 1 && iap2_param_u8(&p, &b) == 0)
+            g_rg_app_guides = b != 0;
         if (iap2_param_find(body, len, 13, &p) == 1)
             g_rg_next = p.len >= 2 ? (p.data[0] << 8 | p.data[1]) : -1;
         if (g_rg_state == 0) {
@@ -1224,7 +1241,10 @@ int cicplay_guidance(struct cpl_guidance *g)
         g->left_hand = m->left;
         g->unit = g_rg_unit;
         snprintf(g->distance, sizeof(g->distance), "%s", g_rg_distance);
+        memcpy(g->road, m->road, sizeof(g->road));
     }
+    memcpy(g->app, g_rg_app, sizeof(g->app));
+    g->app_guides = g_rg_app_guides;
     pthread_mutex_unlock(&g_rg_lock);
     return 1;
 }

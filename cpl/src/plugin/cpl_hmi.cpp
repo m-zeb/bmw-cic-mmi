@@ -3508,6 +3508,8 @@ static HudQueue g_hud_q;
 static int g_hud_shown = 0, g_hud_why = -1, g_hud_logged = 0;
 static unsigned g_hud_buf = 0; static int g_hud_kind = -1, g_hud_deg = 0;
 static char g_hud_dist[8], g_hud_unit[4];
+static char g_hud_road[64];                        /* the road's name on show; "\1" none sent yet */
+static int g_hud_street_on = 0;                    /* CPLSET/arrowstreet.on */
 static unsigned long* g_hud_slot = 0; static unsigned long g_hud_orig = 0;
 static volatile unsigned g_hud_sent = 0, g_hud_good = 0, g_hud_bad = 0;
 static volatile unsigned g_hud_bad_fkt = 0, g_hud_bad_op = 0;
@@ -3615,13 +3617,14 @@ static int hud_bmw() {
     return state;
 }
 /* Once per Connect with CPLSET/arrowtest.on, when the channel is ready and nobody guides: a left arrow with "2" in frame 2 for
- * 12 s, then a right arrow with "1" in frame 1. Which of them is seen tells which frame this cluster shows. */
+ * 12 s, then a right arrow with "1" in frame 1 and a short road's name, then a straight arrow with "3" there and a name
+ * that is too long. Which of them is seen tells which frame this cluster shows and where the name is. */
 enum { HUD_TEST_MS = 12000 };
 static HudAreas g_hud_own, g_hud_frames[2];        /* the frame for the guidance; both as read */
 static int g_hud_test = 0;                         /* 0 none, 1 to do, 2 on */
 static long g_hud_test_at = 0;
 static long g_hud_first_at = 0;                    /* the first command of this Connect; -1 looked at */
-static void hud_forget() { g_hud_q.n = 0; g_hud_shown = 0; g_hud_kind = -1; g_hud_dist[0] = g_hud_unit[0] = 1; g_hud_dist[1] = g_hud_unit[1] = 0; }
+static void hud_forget() { g_hud_q.n = 0; g_hud_shown = 0; g_hud_kind = -1; g_hud_dist[0] = g_hud_unit[0] = g_hud_road[0] = 1; g_hud_dist[1] = g_hud_unit[1] = g_hud_road[1] = 0; }
 static int hud_needs_tick() {
     struct cpl_guidance g;
     return g_hud_ok && (g_hud_shown || g_hud_q.n || g_hud_test || (cicplay_guidance(&g) && g.active));
@@ -3694,6 +3697,7 @@ static void* hud_look_thread(void*) {
     if (fd >= 0 && hud_peek(fd, HUDD_SIZE, size, 8) == 8 && middle && own && o[HUDR_KIND] == 2) hud_square_from(size, &g_hud_at);
     for (int i = 0; i < 2; ++i) { g_hud_frames[i].cx = g_hud_at.cx; g_hud_frames[i].cy = g_hud_at.cy; g_hud_frames[i].half = g_hud_at.half; }
     g_hud_own = g_hud_at;
+    if (g_logs) clog_val("cluster arrows: area of the road's name (0 none)", g_hud_frames[0].street);
     HudAddress bmw = {0, 0, 0, 0};
     {
         unsigned char b[HUDT_BYTES]; unsigned long to = found ? hud_word(o + HUDR_DEVICE) : 0;
@@ -3744,19 +3748,31 @@ static void hud_tick(long now) {
     if (!g_hud_ok || g_hud_look != 2) return;
     struct cpl_guidance g;
     int want = cicplay_guidance(&g) && g.active && g_cp_busy && g_cp_busy(), deg = 0;
+    {                                                      /* which app navigates on the phone, and whether it gives maneuvers */
+        static char app[24]; static int guides = -2, lines = 0;
+        if (g_logs && lines < 20 && g.app[0] && (!str_eq(g.app, app) || g.app_guides != guides)) {
+            ++lines; copy_str(app, g.app, sizeof app); guides = g.app_guides;
+            char t[128]; unsigned n = put_str(t, 0, "cluster arrows: the phone's app \""); n = put_str(t, n, app);
+            n = put_str(t, n, "\" gives maneuvers (1 yes, 0 no, -1 not said)="); n = put_int(t, n, guides); t[n] = 0; clog(t);
+        }
+    }
     int kind = want ? hud_kind(g.type, g.has_angle, g.angle, g.left_hand, &deg) : HUD_NOTHING;
     if (kind == HUD_NOTHING) want = 0;
     const HudAreas* use = &g_hud_own;
+    /* With arrowstreet.on the whole guidance is in frame 1, the one with a line for the road's name (BMW's navigation is
+     * there close to a turn, or always if it is coded so). */
+    if (g_hud_street_on && g_hud_frames[0].area && g_hud_frames[0].street) use = &g_hud_frames[0];
     if (want) g_hud_test = 0;                              /* the phone's guidance goes first */
     if (g_hud_test == 1 && g_cp_busy && g_cp_busy() && !hud_bmw() && hud_proxy()) { g_hud_test = 2; g_hud_test_at = now; clog("cluster arrows: test starts"); }
     if (g_hud_test == 1 && now - g_hud_test_at > 60000) { g_hud_test = 0; clog("cluster arrows: no test, the channel was not free for a minute"); }
     if (g_hud_test == 2) {
-        int frame = now - g_hud_test_at < HUD_TEST_MS ? 2 : now - g_hud_test_at < 2 * HUD_TEST_MS ? 1 : 0;
+        int part = (int)((now - g_hud_test_at) / HUD_TEST_MS), frame = part < 1 ? 2 : part < 3 ? 1 : 0;
         if (!frame) { g_hud_test = 0; clog("cluster arrows: test over"); if (g_hud_look == 2 && spawn(&hud_after_thread) != 0) clog("cluster arrows: state not read again"); }
         else if (g_hud_frames[frame - 1].area) {
             use = &g_hud_frames[frame - 1];
-            want = 1; kind = HUD_TURN; deg = frame == 2 ? -90 : 90; g.type = 0; g.unit = 1;
-            g.distance[0] = (char)('0' + frame); g.distance[1] = 0;
+            want = 1; kind = HUD_TURN; deg = part == 0 ? -90 : part == 1 ? 90 : 0; g.type = 0; g.unit = 1;
+            g.distance[0] = (char)(part == 0 ? '2' : part == 1 ? '1' : '3'); g.distance[1] = 0;
+            copy_str(g.road, part == 0 ? "" : part == 1 ? "Test Road" : "A Very Long Test Road Name 1234567890 End", sizeof g.road);
         }
     }
     if (g_hud_at.area != use->area) {                      /* another frame: the one on show goes first */
@@ -3789,6 +3805,12 @@ static void hud_tick(long now) {
                 g_hud_buf = hud_picture(&g_hud_q, g_hud_buf, &d); g_hud_kind = kind; g_hud_deg = deg;
                 if (g_logs) { clog_val("cluster arrows: maneuver kind of the phone", g.type); clog_val("  its angle (999: none)", g.has_angle ? g.angle : 999); clog_val("  picture", kind); clog_val("  drawn at degrees", deg); }
             }
+            if (g_hud_at.street && !str_eq(g.road, g_hud_road)) {
+                int chars = hud_street(&g_hud_q, g_hud_at.street, g.road);
+                copy_str(g_hud_road, g.road, sizeof g_hud_road);
+                static int roads = 0;                      /* never the name itself */
+                if (g_logs && roads < 100) { ++roads; clog_val("cluster arrows: road's name, characters", chars); }
+            }
             char s[8]; hud_distance(s, g.distance);
             if (g.type == 11) s[0] = 0;                    /* "start": the phone gives 0 or a few yards to the road, no turn to count down to */
             const char* u = s[0] ? hud_unit(g.unit) : "";
@@ -3801,7 +3823,7 @@ static void hud_tick(long now) {
             }
         } else {
             hud_end(&g_hud_q);
-            g_hud_shown = 0; g_hud_kind = -1; g_hud_dist[0] = g_hud_unit[0] = 1; g_hud_dist[1] = g_hud_unit[1] = 0;
+            g_hud_shown = 0; g_hud_kind = -1; g_hud_dist[0] = g_hud_unit[0] = g_hud_road[0] = 1; g_hud_dist[1] = g_hud_unit[1] = g_hud_road[1] = 0;
             hud_log(1);
         }
     }
@@ -3839,6 +3861,8 @@ static void hud_install(void* self) {
     if (ok && !g_hud_gate_slot) { g_hud_gate_orig = gt[18]; g_hud_gate_slot = gt + 18; *g_hud_gate_slot = (unsigned long)&cpl_hud_gate; }
     if (ok) { g_hud_vptr = (unsigned long)(vt + 2); g_hud_nav_vptr = (unsigned long)(nt + 2); }
     g_hud_ok = ok; g_hud_logged = 0; g_hud_first_at = 0;
+    g_hud_street_on = ok && file_exists(CPL_ARROWSTREET_ON);
+    if (g_hud_street_on) clog("cluster arrows: with the road's name (arrowstreet.on)");
     clog_val("cluster arrows ready", ok);
     g_hud_test = ok && file_exists(CPL_ARROWTEST_ON);
     g_hud_test_at = mono_ms();
