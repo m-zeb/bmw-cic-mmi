@@ -3486,22 +3486,26 @@ static void roller_restore() {
  * such functions: their answers end in its "unknown function" entry (vtable entry 11), which is wrapped only to count
  * them for the log. BMW's navigation draws from another process into the same areas and goes first: nothing is sent
  * while HmiMain says its guidance is on (CRG_GuidanceActive), or as long as that is not known.
- * Only with CPLSET/arrows.on, only in the build whose code was read (fingerprints), only on the HMI thread. */
+ * Only with CPLSET/arrows.on, only on the HMI thread, and only in an HmiMain that has the same code: it was read in
+ * B1107-501-1123B and is looked for by its bytes, wherever this build has it (hud_locate). */
 static const HudCode kHudCode1123B[] = {
-    {0x08ce691cUL, 0x3a, 0xf3ddadc0u},    /* the proxy, 0 if there is none */
-    {0x08d1e904UL, 0x2a, 0x8bc69e75u},    /* message: make */
-    {0x08d1a3a8UL, 0xc2, 0xa4112d55u},    /*          address */
-    {0x08d1df84UL, 0x20, 0x86584b49u},    /*          add 16 bits */
-    {0x08d1de34UL, 0x20, 0x16478591u},    /*          add 8 bits */
-    {0x08d1a490UL, 0xa6, 0xe98ef3e2u},    /*          send */
-    {0x0820cac0UL, 0x14, 0xed2848d2u},    /*          end */
-    {0x08d15dccUL, 0xe8, 0xed3900e7u},    /* a message comes in: entry 11 is called with it in r11 */
-    {0x08c103ccUL, 0x3a, 0xc10c1b1eu},    /* the navigation's proxy, as BMW's menus get it; 0 if there is none */
-    {0x08d08108UL, 0x3ac, 0xf7330806u},   /* CSvcPlatformHB: a MOST message to the gateway (vtable entry 18) */
-    {0x08d07060UL, 0x52, 0xd9eec5fau},    /* the gateway's channel: open? */
-    {0x08d070bcUL, 0x90, 0x0e9fcb70u},    /*                        write */
+    {0x08ce691cUL, 0x3c, 0xd1018412u, 0x2fe62fc6u},    /* the proxy of block 0x82, 0 if there is none */
+    {0x08d1e904UL, 0x2a, 0x8bc69e75u, 0x2f962f86u},    /* message: make */
+    {0x08d1a3a8UL, 0xc2, 0xa4112d55u, 0x2f962f86u},    /*          address */
+    {0x08d1df84UL, 0x20, 0x86584b49u, 0x2fe62fc6u},    /*          add 16 bits */
+    {0x08d1de34UL, 0x20, 0x16478591u, 0x2fe62fc6u},    /*          add 8 bits */
+    {0x08d1a490UL, 0xa6, 0xe98ef3e2u, 0x2f962f86u},    /*          send */
+    {0x0820cac0UL, 0x14, 0xed2848d2u, 0x4f222fe6u},    /*          end */
+    {0x08d15dccUL, 0xe8, 0xed3900e7u, 0x2f962f86u},    /* a message comes in: entry 11 is called with it in r11 */
+    {0x08c103ccUL, 0x3a, 0xc10c1b1eu, 0x2fe62fc6u},    /* the navigation's proxy, as BMW's menus get it; 0 if there is none */
+    {0x08d08108UL, 0x3ac, 0xa5b4a0dbu, 0x2f962f86u},   /* CSvcPlatformHB: a MOST message to the gateway (vtable entry 18) */
+    {0x08d07060UL, 0x52, 0xd9eec5fau, 0x2fc62f86u},    /* the gateway's channel: open? */
+    {0x08d070bcUL, 0x90, 0x0e9fcb70u, 0x2f962f86u},    /*                        write */
+    {0x08d0c960UL, 0x7e, 0x5b1e511bu, 0x2f962f86u},    /* CPxyHUD_Terminal: an unknown function's answer (vtable entry 11) */
 };
 enum { HUD_PROXY_FN = 1736, HUD_NAV_ACTIVE = 5312, HUD_PER_TICK = 14 };
+static unsigned long g_hud_fn[HUD_CODES];          /* where this HmiMain has the table's code */
+static int g_hud_found = 0;                        /* 0 not looked for yet, 1 found, -1 not in this HmiMain */
 static volatile int g_hud_ok = 0;                  /* code checked, areas found, switch on */
 static unsigned long g_hud_vptr = 0, g_hud_nav_vptr = 0;
 static HudQueue g_hud_q;
@@ -3543,8 +3547,8 @@ extern "C" int cpl_hud_gate(void* self, unsigned own, unsigned device, unsigned 
         unsigned char m[HUD_GATE_BYTES];
         char* channel = (char*)self + HUD_GATE_CHANNEL;
         unsigned n = hud_gate_message(m, device & 0xffff, block & 255, instance & 255, fkt & 0xffff, op, data, len);
-        int ok = n && ((int (*)(void*))kHudCode1123B[10].at)(channel) &&
-                 ((int (*)(void*, const void*, unsigned))kHudCode1123B[11].at)(channel, m, n);
+        int ok = n && ((int (*)(void*))g_hud_fn[10])(channel) &&
+                 ((int (*)(void*, const void*, unsigned))g_hud_fn[11])(channel, m, n);
         if (ok) g_hud_kept = g_hud_kept + 1; else g_hud_lost = g_hud_lost + 1;
         return ok;
     }
@@ -3559,7 +3563,7 @@ static void hud_log(int why) {
 }
 /* HmiMain's proxy if it can send, else 0. */
 static char* hud_proxy() {
-    char* p = (char*)((void* (*)(int))kHudCode1123B[0].at)(0);
+    char* p = (char*)((void* (*)(int))g_hud_fn[0])(0);
     if (!p || *(unsigned long*)p != g_hud_vptr) { hud_log(4); return 0; }
     char* fn = p + HUD_PROXY_FN;
     if (*(char**)(fn + 20) != p || *(int*)(p + 88) != 2 || !*(void**)(p + 52)) { hud_log(5); return 0; }
@@ -3568,8 +3572,8 @@ static char* hud_proxy() {
 static HudAddress g_hud_bmw_at;                    /* BMW's navigation's address of the cluster */
 static int hud_send(char* fn, const HudCmd* c) {
     unsigned long m[16] = {0};
-    ((void (*)(void*, int))kHudCode1123B[1].at)(m, -1);
-    int ok = ((int (*)(void*, void*, int))kHudCode1123B[2].at)(fn, m, 6);
+    ((void (*)(void*, int))g_hud_fn[1])(m, -1);
+    int ok = ((int (*)(void*, void*, int))g_hud_fn[2])(fn, m, 6);
     unsigned char* h = (unsigned char*)m;
     if (g_logs && !g_hud_logged) {
         g_hud_logged = 1;
@@ -3584,19 +3588,19 @@ static int hud_send(char* fn, const HudCmd* c) {
             h[5] = (unsigned char)g_hud_bmw_at.instance;
         }
         *(unsigned short*)(h + 6) = c->fkt;
-        ok = ((int (*)(void*, unsigned))kHudCode1123B[3].at)(m, (unsigned)c->b[0] << 8 | c->b[1]);      /* the area */
-        for (int i = 2; ok && i < c->len; ++i) ok = ((int (*)(void*, unsigned))kHudCode1123B[4].at)(m, c->b[i]);
-        if (ok) ok = ((int (*)(void*, void*))kHudCode1123B[5].at)(fn, m);
+        ok = ((int (*)(void*, unsigned))g_hud_fn[3])(m, (unsigned)c->b[0] << 8 | c->b[1]);      /* the area */
+        for (int i = 2; ok && i < c->len; ++i) ok = ((int (*)(void*, unsigned))g_hud_fn[4])(m, c->b[i]);
+        if (ok) ok = ((int (*)(void*, void*))g_hud_fn[5])(fn, m);
         if (ok) g_hud_sent = g_hud_sent + 1;
     } else ok = 0;
-    ((void (*)(void*))kHudCode1123B[6].at)(m);
+    ((void (*)(void*))g_hud_fn[6])(m);
     return ok;
 }
 /* BMW's own guidance: 1 on, 0 off, -1 not known. Asked of the navigation BMW's menus use, and of the one the GPS data
  * comes from if that is another: on in either is on. */
 static int hud_bmw() {
     static int told = 0;
-    void* nav[2] = {((void* (*)(int))kHudCode1123B[8].at)(0), g_nav_obj};
+    void* nav[2] = {((void* (*)(int))g_hud_fn[8])(0), g_nav_obj};
     int state = -1, seen = 0;
     for (int i = 0; i < 2; ++i) {
         if (!nav[i] || (i && nav[1] == nav[0])) continue;
@@ -3782,7 +3786,7 @@ static void hud_tick(long now) {
     static int checked = 0;
     if (g_logs && !checked) {                              /* once: the channel's state, whatever BMW's guidance says */
         checked = 1;
-        char* p = (char*)((void* (*)(int))kHudCode1123B[0].at)(0);
+        char* p = (char*)((void* (*)(int))g_hud_fn[0])(0);
         char b[120]; unsigned n = put_str(b, 0, "cluster arrows: channel found="); n = put_int(b, n, p != 0);
         if (p) {
             int known = *(unsigned long*)p == g_hud_vptr;
@@ -3851,10 +3855,19 @@ static void hud_install(void* self) {
     unsigned long* nt = (unsigned long*)dlsym(self, "_ZTVN14CPxyNavigation18CRG_GuidanceActiveE");
     unsigned long* gt = (unsigned long*)dlsym(self, "_ZTV14CSvcPlatformHB");
     unsigned long lo = (unsigned long)dlsym(self, "_btext"), hi = (unsigned long)dlsym(self, "_fini");
-    int ok = vt && nt && gt && lo && hi > lo && (g_hud_slot || vt[11] == 0x08d0c960UL) && (g_hud_gate_slot || gt[18] == kHudCode1123B[9].at);
-    for (unsigned i = 0; ok && i < IBA_N(kHudCode1123B); ++i)
-        ok = hud_code_in(kHudCode1123B[i].at, kHudCode1123B[i].bytes, lo, hi) &&
-             hud_fnv((const unsigned char*)kHudCode1123B[i].at, kHudCode1123B[i].bytes) == kHudCode1123B[i].fnv;
+    int ok = vt && nt && gt && lo && hi > lo;
+    if (ok && !g_hud_found) {                              /* once: the program does not change while it runs */
+        long t0 = mono_ms();
+        int miss = hud_locate(kHudCode1123B, (const unsigned char*)lo, lo, hi, g_hud_gate_slot ? g_hud_gate_orig : gt[18],
+                              g_hud_slot ? g_hud_orig : vt[11], g_hud_fn);
+        g_hud_found = miss < 0 ? 1 : -1;
+        if (miss >= 0) clog_val("cluster arrows: this HmiMain has other code, part not found or found twice", miss);
+        else {
+            clog_val("cluster arrows: BMW's code found, bytes from where 1123B has it", (int)(g_hud_fn[1] - kHudCode1123B[1].at));
+            clog_val("cluster arrows: BMW's code found, ms", (int)(mono_ms() - t0));
+        }
+    }
+    ok = ok && g_hud_found == 1;
     ok = ok && hud_code_in(iba_a(0x08d1ae64UL), 4, lo, hi);
     if (ok && !g_hud_slot) { g_hud_orig = vt[11]; g_hud_slot = vt + 11; *g_hud_slot = (unsigned long)&cpl_hud_unknown; }
     if (ok && !g_hud_gate_slot) { g_hud_gate_orig = gt[18]; g_hud_gate_slot = gt + 18; *g_hud_gate_slot = (unsigned long)&cpl_hud_gate; }

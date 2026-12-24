@@ -135,17 +135,22 @@ The colour is the cluster's own (the same colour number as BMW's arrows); the or
 
 The feature checks the car before it does anything, and stays off if a check fails. No version name is asked for:
 
-1. The code of HmiMain that it calls or wraps (12 functions) must be the same bytes as in `B1107-501-1123B`, where it
-   was read. Each address is first compared with the limits of HmiMain's code, so nothing outside of it is read.
+1. HmiMain must have the code that the feature calls or wraps (13 functions). The code was read in `B1107-501-1123B`.
+   No address of that build is used in another one: at the first Connect the same bytes are looked for in the HmiMain
+   that runs, between the limits of its code. Each function must be there exactly once. Two come from BMW's own tables
+   (the gateway's function, in which the addresses between its instructions are not compared, and the proxy's entry for
+   an unknown function). `plugin.log` then has `cluster arrows: BMW's code found`, or the number of the part that is not
+   there.
 2. BMW's navigation program must be the build this was read from, and must have made the cluster's areas: their numbers
    are read from it at each Connect. Without them nothing is drawn.
 3. The channel to the cluster must be connected.
 
 `plugin.log` says what was found (`cluster arrows ready`, `cluster arrows: areas from this cluster`, `cluster arrows:
-off, ...`). In practice the checks hold in `B1107-501-1123B` and in a build with the same code at the same places;
-reports and logs from other builds and other instrument clusters are welcome. With `CPLSET/arrowtest.on` a left arrow
-with "2" and then a right arrow with "1" show for 12 seconds each after a Connect, without a route: a test of the
-channel that needs no drive.
+off, ...`). The checks hold in `B1107-501-1123B` (tested in the car). `B1107-501-1123S` and `B1107-501-1123Q` are
+reported to have the same code at other addresses; the search was tested only with a copy of 1123B's HmiMain that was
+moved to the addresses reported for 1123S, not in such a car. Reports and logs from other builds and other instrument
+clusters are welcome. With `CPLSET/arrowtest.on` three test pictures show for 12 seconds each after a Connect, without
+a route: a test of the channel that needs no drive.
 
 ## Languages
 

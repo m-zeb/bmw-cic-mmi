@@ -115,17 +115,63 @@ static unsigned hud_gate_message(unsigned char* to, unsigned device, unsigned bl
     return all;
 }
 
-/* HmiMain's code that is called or wrapped: where it is in the build it was read from, its length and what its bytes add
- * up to (FNV-1a). It is used only if the same bytes are there. */
-struct HudCode { unsigned long at; unsigned bytes, fnv; };
+/* HmiMain's code that is called or wrapped: where it is in the build it was read from (B1107-501-1123B), its length,
+ * what its bytes add up to (FNV-1a) and its first four bytes. No address of that build is used in another one: the same
+ * bytes are looked for in the program that runs (hud_locate), and the code is used only where they are found. */
+struct HudCode { unsigned long at; unsigned bytes, fnv, head; };
 static unsigned hud_fnv(const unsigned char* p, unsigned n) {
     unsigned h = 2166136261u;
     for (unsigned i = 0; i < n; ++i) h = ((h ^ p[i]) * 16777619u) & 0xffffffffu;
     return h;
 }
+/* The same without the bytes from..to: the addresses a function keeps between its instructions are others in each build. */
+static unsigned hud_fnv_but(const unsigned char* p, unsigned n, unsigned from, unsigned to) {
+    unsigned h = 2166136261u;
+    for (unsigned i = 0; i < n; ++i) if (i < from || i >= to) h = ((h ^ p[i]) * 16777619u) & 0xffffffffu;
+    return h;
+}
 /* Is code of that many bytes at that address inside the program's code (lo .. hi)? Asked before any of it is read. */
 static int hud_code_in(unsigned long at, unsigned bytes, unsigned long lo, unsigned long hi) {
     return lo && hi > lo && !(at & 1UL) && at >= lo && at < hi && bytes <= hi - at;
+}
+/* The table's entries: 0..11 as in kHudCode1123B, then the proxy's "unknown function" entry. The gateway's function (9)
+ * and the unknown entry come from BMW's own tables; 3 and 4 have a twin each and are known by their distance from 1 (the
+ * same file of BMW's source); all others must be in the program exactly once. In 9 the addresses between its
+ * instructions (HUD_GATE_FROM..TO) are not compared. */
+enum { HUD_CODE_GATE = 9, HUD_CODE_UNKNOWN = 12, HUD_CODES = 13, HUD_GATE_FROM = 0x1d8, HUD_GATE_TO = 0x220 };
+/* Where each entry is in the program whose code (lo .. hi) is at mem: at[] is filled. Returns -1 if all are found, else
+ * the first entry that is not there or is there more than once. Nothing outside lo..hi is read. */
+static int hud_locate(const HudCode* c, const unsigned char* mem, unsigned long lo, unsigned long hi, unsigned long gate,
+                      unsigned long unknown, unsigned long* at) {
+    unsigned n[HUD_CODES];
+    for (int i = 0; i < HUD_CODES; ++i) { at[i] = 0; n[i] = 0; }
+    if (!mem || !lo || hi <= lo || hi - lo < 8) return 0;
+    for (unsigned long p = (lo + 3UL) & ~3UL; p + 4 <= hi; p += 4) {
+        const unsigned char* b = mem + (p - lo);
+        unsigned w = (unsigned)b[0] | (unsigned)b[1] << 8 | (unsigned)b[2] << 16 | (unsigned)b[3] << 24;
+        if ((w & 0xff00ff00u) != 0x2f002f00u && w != c[6].head) continue;    /* all but 6 begin with two registers kept */
+        for (int i = 0; i < HUD_CODE_UNKNOWN; ++i) {
+            if (i == 3 || i == 4 || i == HUD_CODE_GATE || w != c[i].head || c[i].bytes > hi - p) continue;
+            if (hud_fnv(b, c[i].bytes) == c[i].fnv) { at[i] = p; ++n[i]; }
+        }
+    }
+    for (int i = 0; i < HUD_CODE_UNKNOWN; ++i) {
+        if (i == 3 || i == 4 || i == HUD_CODE_GATE) continue;
+        if (n[i] != 1) { at[i] = 0; return i; }
+    }
+    for (int i = 3; i <= 4; ++i) {
+        unsigned long back = c[1].at - c[i].at, a = at[1] - back;
+        if (at[1] - lo < back || !hud_code_in(a, c[i].bytes, lo, hi) || hud_fnv(mem + (a - lo), c[i].bytes) != c[i].fnv) return i;
+        at[i] = a;
+    }
+    const HudCode* g = c + HUD_CODE_GATE;
+    if ((gate & 3UL) || !hud_code_in(gate, g->bytes, lo, hi) ||
+        hud_fnv_but(mem + (gate - lo), g->bytes, HUD_GATE_FROM, HUD_GATE_TO) != g->fnv) return HUD_CODE_GATE;
+    at[HUD_CODE_GATE] = gate;
+    g = c + HUD_CODE_UNKNOWN;
+    if ((unknown & 3UL) || !hud_code_in(unknown, g->bytes, lo, hi) || hud_fnv(mem + (unknown - lo), g->bytes) != g->fnv) return HUD_CODE_UNKNOWN;
+    at[HUD_CODE_UNKNOWN] = unknown;
+    return -1;
 }
 /* 1024 * sin, every 15 degrees */
 static int hud_sin(int deg) {
