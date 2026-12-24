@@ -3509,7 +3509,6 @@ static int g_hud_shown = 0, g_hud_why = -1, g_hud_logged = 0;
 static unsigned g_hud_buf = 0; static int g_hud_kind = -1, g_hud_deg = 0;
 static char g_hud_dist[8], g_hud_unit[4];
 static char g_hud_road[64];                        /* the road's name on show; "\1" none sent yet */
-static int g_hud_street_on = 0;                    /* CPLSET/arrowstreet.on */
 static unsigned long* g_hud_slot = 0; static unsigned long g_hud_orig = 0;
 static volatile unsigned g_hud_sent = 0, g_hud_good = 0, g_hud_bad = 0;
 static volatile unsigned g_hud_bad_fkt = 0, g_hud_bad_op = 0;
@@ -3759,9 +3758,9 @@ static void hud_tick(long now) {
     int kind = want ? hud_kind(g.type, g.has_angle, g.angle, g.left_hand, &deg) : HUD_NOTHING;
     if (kind == HUD_NOTHING) want = 0;
     const HudAreas* use = &g_hud_own;
-    /* With arrowstreet.on the whole guidance is in frame 1, the one with a line for the road's name (BMW's navigation is
-     * there close to a turn, or always if it is coded so). */
-    if (g_hud_street_on && g_hud_frames[0].area && g_hud_frames[0].street) use = &g_hud_frames[0];
+    /* If frame 1 has a line for the road's name, the whole guidance is there (BMW's navigation is there close to a turn,
+     * or always if it is coded so). A cluster without that line keeps the frame BMW starts a guidance in. */
+    if (g_hud_frames[0].area && g_hud_frames[0].street) use = &g_hud_frames[0];
     if (want) g_hud_test = 0;                              /* the phone's guidance goes first */
     if (g_hud_test == 1 && g_cp_busy && g_cp_busy() && !hud_bmw() && hud_proxy()) { g_hud_test = 2; g_hud_test_at = now; clog("cluster arrows: test starts"); }
     if (g_hud_test == 1 && now - g_hud_test_at > 60000) { g_hud_test = 0; clog("cluster arrows: no test, the channel was not free for a minute"); }
@@ -3861,8 +3860,6 @@ static void hud_install(void* self) {
     if (ok && !g_hud_gate_slot) { g_hud_gate_orig = gt[18]; g_hud_gate_slot = gt + 18; *g_hud_gate_slot = (unsigned long)&cpl_hud_gate; }
     if (ok) { g_hud_vptr = (unsigned long)(vt + 2); g_hud_nav_vptr = (unsigned long)(nt + 2); }
     g_hud_ok = ok; g_hud_logged = 0; g_hud_first_at = 0;
-    g_hud_street_on = ok && file_exists(CPL_ARROWSTREET_ON);
-    if (g_hud_street_on) clog("cluster arrows: with the road's name (arrowstreet.on)");
     clog_val("cluster arrows ready", ok);
     g_hud_test = ok && file_exists(CPL_ARROWTEST_ON);
     g_hud_test_at = mono_ms();

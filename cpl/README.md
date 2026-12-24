@@ -123,11 +123,10 @@ The colour is the cluster's own (the same colour number as BMW's arrows); the or
   decides the picture and its side. The angle the phone sends with it is used at roundabouts only, because it can point
   to the other side of the kind.
 - BMW's navigation goes first: while its own guidance is on, nothing is drawn.
-- With the switch `CPLSET/arrowstreet.on` (an empty file) the name of the road after the turn is shown too. The
-  guidance is then drawn in the cluster's other frame, the one that has a line for the name; there the distance and
-  the name are at the side of the arrow. A name of more than 27 characters ends in `...`, because the cluster cuts
-  the line off after about 28. The name is not written to the logs. This was seen with the self-test and not yet on
-  a longer drive.
+- The name of the road after the turn is shown too, if the cluster has a line for it. The cluster has two frames for
+  the guidance and only one has that line, so the guidance is drawn in that frame; there the distance and the name are
+  at the side of the arrow. A name of more than 27 characters ends in `...`, because the cluster cuts the line off
+  after about 28. The name is not written to the logs. This was seen with the self-test and not yet on a longer drive.
 - For a test without a route, `CPLSET/arrowtest.on` shows three arrows after each Connect, 12 s each: a left arrow
   with `2`, a right arrow with `1` and `Test Road` in the frame with the name's line, and a straight arrow with `3`
   and a name that is too long.
