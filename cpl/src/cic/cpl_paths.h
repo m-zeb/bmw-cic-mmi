@@ -387,6 +387,8 @@ struct cpl_guidance {
     char road[64];                                 /* the road after the maneuver (UTF-8), "" if the phone gave none */
     char app[24];                                  /* the phone's navigation app, "" if not said (also when not active) */
     int app_guides;                                /* does that app give maneuvers: 1 yes, 0 no, -1 not said */
+    int roads;                                     /* the junction's other roads the phone gave (a roundabout's other ways out), 0 to 4 */
+    short road_angle[4];                           /* their angles, as `angle` */
 };
 
 #endif
