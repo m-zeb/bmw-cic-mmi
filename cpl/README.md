@@ -190,6 +190,10 @@ fills the whole screen. The CIC's split screen closes while CarPlay is shown and
 
 To turn it on, tick **CIC messages** in CarPlay's [Settings](#settings-on-the-cic-settings-button), or put an empty file
 `popups.on` in `CPLSET/` on the stick before installing.
+
+Where the plugin cannot take the CIC's own side panels away (an untried HmiMain build), the switch does nothing: CarPlay
+runs as without it, and `plugin.log` says `no popups over CarPlay`.
+
 ## Turn arrows in the instrument cluster
 
 With the switch `CPLSET/arrows.on` (an empty file) the instrument cluster shows the next turn of the phone's route: an
@@ -214,13 +218,22 @@ The colour is the cluster's own (the same colour number as BMW's arrows); the or
   decides the picture and its side. The angle the phone sends with it is used at roundabouts only, because it can point
   to the other side of the kind.
 - BMW's navigation goes first: while its own guidance is on, nothing is drawn.
-- The name of the road after the turn is shown too, if the cluster has a line for it. The cluster has two frames for
-  the guidance and only one has that line, so the guidance is drawn in that frame; there the distance and the name are
-  at the side of the arrow. A name of more than 27 characters ends in `...`, because the cluster cuts the line off
-  after about 28. The name is not written to the logs. This was seen with the self-test and not yet on a longer drive.
-- For a test without a route, `CPLSET/arrowtest.on` shows three arrows after each Connect, 12 s each: a left arrow
-  with `2`, a right arrow with `1` and `Test Road` in the frame with the name's line, and a straight arrow with `3`
-  and a name that is too long.
+- A cluster that has a line for the road's name gets two views, as with BMW's navigation. Far from the maneuver, the
+  arrow is in the frame that BMW's navigation uses then, with the distance. From 400 m before the maneuver, the frame
+  with the name's line is used: the arrow is 1.5 times the size, the name of the road after the turn is at its side,
+  and BMW's bar counts down the last 400 m. A cluster without that line keeps one frame.
+- A name of more than 27 characters ends in `...`, because the cluster cuts the line off after about 28. Characters
+  that the cluster cannot show (direction marks, characters of the phone's own fonts) are removed. The name is not
+  written to the logs.
+- A roundabout shows the way round (the thick part of the ring) and the other roads (thin lines), if the phone gives
+  their angles. Apple Maps gives them, Google Maps does not. In left-hand traffic the way round is clockwise.
+- A thread of the plugin sends the commands. The HMI thread can keep a job waiting for many seconds during a drive,
+  and the arrow was late then. The first command of each Connect goes through HmiMain. If the channel to the cluster is
+  of the kind that was read (one message, one call), the thread sends from then on. If not, or if a send fails, HmiMain's
+  thread sends as before. `plugin.log` has `cluster arrows: our own thread sends (1 yes, -1 no)`.
+- For a test without a route, `CPLSET/arrowtest.on` shows three pictures after each Connect, 12 s each: a left arrow
+  with `2` in the far view, a right arrow with `1` and `Test Road` in the near view, and a straight arrow with
+  `200 yd`, the bar and a name that is too long.
 - The arrows are sent through HmiMain to the cluster's drawing terminal (MOST FBlock `0x82`), into the areas BMW's
   navigation made there.
 
@@ -243,8 +256,8 @@ moved to the addresses reported for 1123S, not in such a car. Reports and logs f
 clusters are welcome. With `CPLSET/arrowtest.on` three test pictures show for 12 seconds each after a Connect, without
 a route: a test of the channel that needs no drive.
 
-Where the plugin cannot take the CIC's own side panels away (an untried HmiMain build), the switch does nothing: CarPlay
-runs as without it, and `plugin.log` says `no popups over CarPlay`.
+The two views, the bar and the thread were seen in one car (`B1107-501-1123B`, a cluster of kind 2 with a 126 x 126
+display). The thread was seen with the test pictures, not yet on a drive.
 
 ## Languages
 

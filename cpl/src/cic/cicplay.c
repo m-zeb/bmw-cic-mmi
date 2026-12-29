@@ -1398,12 +1398,12 @@ static void on_iap2_closed(void *user, enum iap2_link link, enum iap2_close_reas
 
 /* ---- route guidance ----
  * 0x5202: one maneuver of the route: 1 its number, 3 its kind, 4 the road after it, 8 the side of the road (1 left), 11 the
- * way out's angle.
+ * way out's angle, 10 (once for each) the angles of the junction's other roads.
  * 0x5201: 1 the state (0 none, 2 arrived), 10 / 11 / 12 the distance to the next maneuver (m, as text, its unit), 13 the
  * numbers of the next maneuvers, 19 the app that navigates, 20 whether that app gives maneuvers at all. The phone sends a
  * whole route's maneuvers again when it changes. */
 #define RG_MANEUVERS 64
-struct rg_maneuver { uint8_t known, type, has_angle, left; int16_t angle; char road[64]; };
+struct rg_maneuver { uint8_t known, type, has_angle, left, roads; int16_t angle, road_angle[4]; char road[64]; };
 static pthread_mutex_t g_rg_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct rg_maneuver g_rg[RG_MANEUVERS];
 static int g_rg_state, g_rg_next = -1, g_rg_unit;
@@ -1452,6 +1452,13 @@ static void rg_update(uint16_t id, const uint8_t *body, size_t len)
                 m->angle = (int16_t)v;
                 m->has_angle = 1;
             }
+            {
+                size_t at = 0;
+                struct iap2_param q;
+                while (iap2_param_next(body, len, &at, &q) == 1)
+                    if (q.id == 10 && q.len == 2 && m->roads < 4)
+                        m->road_angle[m->roads++] = (int16_t)(q.data[0] << 8 | q.data[1]);
+            }
         }
     } else {
         if (iap2_param_find(body, len, 1, &p) == 1 && iap2_param_u8(&p, &b) == 0)
@@ -1486,6 +1493,8 @@ int cicplay_guidance(struct cpl_guidance *g)
         g->has_angle = m->has_angle;
         g->angle = m->angle;
         g->left_hand = m->left;
+        g->roads = m->roads;
+        memcpy(g->road_angle, m->road_angle, sizeof(g->road_angle));
         g->unit = g_rg_unit;
         snprintf(g->distance, sizeof(g->distance), "%s", g_rg_distance);
         memcpy(g->road, m->road, sizeof(g->road));

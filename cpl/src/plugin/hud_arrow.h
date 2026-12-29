@@ -17,9 +17,11 @@
 /* Two frames. BMW's navigation for this kind of cluster ("L6 Kombi HUD", kind 2) shows the second one from the start of the
  * guidance (setRouteGuideState, 0x089ca224: the arrow areas' visibility, then 20E from frame 1 to frame 2) and the first one,
  * which has the next street too, only close to a turn, or always if so coded; it draws each arrow into both. other: the
- * frame that is not used, 0 if there is only one. cx, cy: the picture's middle. */
-struct HudAreas { unsigned char area, dist, unit, a, b, colour; short cx, cy; unsigned char other, half, street; };
-static HudAreas g_hud_at = {1, 13, 14, 4, 5, 2, 59, 42, 0, 38, 0};
+ * frame that is not used, 0 if there is only one. cx, cy: the picture's middle. big: the picture is 1.5 times BMW's size
+ * (the frame with the road's name has the texts at the side, and BMW's size looks small there). bar: BMW's bar beside the
+ * picture (frame 1 only), 0 if none. */
+struct HudAreas { unsigned char area, dist, unit, a, b, colour; short cx, cy; unsigned char other, half, street, big, bar; };
+static HudAreas g_hud_at = {1, 13, 14, 4, 5, 2, 59, 42, 0, 38, 0, 0, 0};
 #define HUD_AREA g_hud_at.area
 #define HUD_DIST g_hud_at.dist
 #define HUD_UNIT g_hud_at.unit
@@ -27,7 +29,7 @@ static HudAreas g_hud_at = {1, 13, 14, 4, 5, 2, 59, 42, 0, 38, 0};
 #define HUD_BUF_B g_hud_at.b
 /* BMW's renderer object (CPRgsHUDRenderer in CicHighEceUsaSecond B1107-501-1123B), found by its three vtable pointers. */
 enum { HUDR_BYTES = 3684, HUDR_VPTR = 0x09ad6238, HUDR_VPTR24 = 0x09ad63ec, HUDR_VPTR76 = 0x09ad6418,
-       HUDR_KIND = 2948, HUDR_FRAME = 2988, HUDR_STREET = 2992, HUDR_DIST = 2996, HUDR_UNIT = 3000, HUDR_ICON1 = 3004, HUDR_ICON2 = 3008,
+       HUDR_KIND = 2948, HUDR_FRAME = 2988, HUDR_STREET = 2992, HUDR_DIST = 2996, HUDR_UNIT = 3000, HUDR_ICON1 = 3004, HUDR_ICON2 = 3008, HUDR_BAR = 3012,
        HUDR_FRAME2 = 3032, HUDR_DIST2 = 3036, HUDR_UNIT2 = 3040, HUDR_ICON2_1 = 3044, HUDR_ICON2_2 = 3048,
        HUDR_TIMING = 3680 /* 2: coded to stay in frame 1 */ };
 static unsigned hud_word(const unsigned char* p) { return p[0] | p[1] << 8 | p[2] << 16 | (unsigned)p[3] << 24; }
@@ -81,13 +83,17 @@ static int hud_areas_from(const unsigned char* o, int frame, HudAreas* to) {
     to->colour = o[HUDR_KIND] == 2 ? 4 : 2;        /* with a head-up display BMW draws in 4, else in 2 */
     unsigned street = frame == 2 ? 0 : hud_word(o + HUDR_STREET);      /* only frame 1 has a line for the road's name */
     to->street = (unsigned char)(street < 256 && street != v[0] && street != v[1] && street != v[2] && street != v[3] && street != v[4] ? street : 0);
+    unsigned bar = frame == 2 ? 0 : hud_word(o + HUDR_BAR);            /* only frame 1 has the bar */
+    int free = bar && bar < 256 && bar != street;
+    for (int i = 0; free && i < 5; ++i) free = bar != v[i];
+    to->bar = (unsigned char)(free ? bar : 0);
     return 1;
 }
 enum { HUD_X0 = 48, HUD_X1 = 124, HUD_Y0 = 37, HUD_Y1 = 107 };
 /* A command's bytes after the function: a shape of 8 points has 38, a road's name of HUD_STREET_CHARS characters 59. BMW's
  * message takes what is added to it (it grows in steps of 128, 0x08d63360). The name's line of a 126 x 126 display cuts a
  * longer text off after about 28 characters (seen 24 Dec 2026), so ours ends in "..." before that. */
-enum { HUD_MAX_POLY = 14, HUD_MAX_CMD = 48, HUD_STREET_CHARS = 27, HUD_CMD_BYTES = 5 + 2 * HUD_STREET_CHARS };
+enum { HUD_MAX_POLY = 22, HUD_MAX_CMD = 64, HUD_STREET_CHARS = 27, HUD_CMD_BYTES = 5 + 2 * HUD_STREET_CHARS };
 
 struct HudPoly { int n; short xy[16]; };
 struct HudPicture { int n; HudPoly p[HUD_MAX_POLY]; };
@@ -101,7 +107,7 @@ struct HudQueue { int at, n; HudCmd c[HUD_MAX_CMD]; };
  * subtype, device, block, instance, function, operation, flags. */
 enum { HUD_GATE_HEAD = 12, HUD_GATE_BYTES = HUD_GATE_HEAD + HUD_CMD_BYTES };
 static int hud_is_drawing(unsigned block, unsigned fkt, unsigned op) {
-    return block == 0x82 && op == 6 && (fkt == 0x204 || fkt == 0x20e || fkt == 0x210 || fkt == 0x21b || fkt == 0x21d || fkt == 0x220);
+    return block == 0x82 && op == 6 && (fkt == 0x204 || fkt == 0x20e || fkt == 0x210 || fkt == 0x21b || fkt == 0x21d || fkt == 0x220 || fkt == 0x227);
 }
 /* The bytes to send, 0 if it does not fit. */
 static unsigned hud_gate_message(unsigned char* to, unsigned device, unsigned block, unsigned instance, unsigned fkt, unsigned op,
@@ -210,6 +216,39 @@ static void hud_ring(HudPicture* d, int cx, int cy, int in, int out) {
         hud_pt(p, cx, cy, 45 * i + 45, out, 0); hud_pt(p, cx, cy, 45 * i + 45, in, 0);
     }
 }
+/* A part of a ring, from one angle to a larger one (at most 45 degrees apart). */
+static void hud_arc(HudPicture* d, int cx, int cy, int from, int to, int in, int out) {
+    HudPoly* p = hud_add(d);
+    hud_pt(p, cx, cy, from, in, 0); hud_pt(p, cx, cy, from, out, 0); hud_pt(p, cx, cy, to, out, 0); hud_pt(p, cx, cy, to, in, 0);
+}
+/* A junction's other roads, as the phone gives them: degrees clockwise from straight on. left: left-hand traffic. */
+struct HudRoads { int n; short a[4]; int left; };
+static int hud_round15(int a) { return (a + (a >= 0 ? 7 : -7)) / 15 * 15; }
+static int hud_apart(int a, int b) { int d = (a - b) % 360; if (d < 0) d += 360; return d > 180 ? 360 - d : d; }
+/* The roundabout: the way in from below; the part of the ring we drive is thick, the rest thin; the way out with the arrow;
+ * the other ways out thin. Left-hand traffic goes round clockwise. Without `r` right-hand traffic, no other roads. */
+static void hud_roundabout(HudPicture* d, int cx, int cy, int deg, const HudRoads* r) {
+    const int dir = r && r->left ? 1 : -1;
+    int sweep = dir > 0 ? deg + 180 : 180 - deg;           /* from the way in round to the way out */
+    if (sweep < 45) sweep = 45;                            /* back out beside the way in: nearly all the way round */
+    if (sweep > 315) sweep = 315;
+    const int out = 180 + dir * sweep;
+    for (int a = 0; a < sweep; a += 30) {
+        int b = a + 30 < sweep ? a + 30 : sweep;
+        if (dir > 0) hud_arc(d, cx, cy, 180 + a, 180 + b, 12, 20); else hud_arc(d, cx, cy, 180 - b, 180 - a, 12, 20);
+    }
+    for (int a = sweep; a < 360; a += 45) {
+        int b = a + 45 < 360 ? a + 45 : 360;
+        if (dir > 0) hud_arc(d, cx, cy, 180 + a, 180 + b, 15, 18); else hud_arc(d, cx, cy, 180 - b, 180 - a, 15, 18);
+    }
+    hud_bar(d, cx, cy, 180, 19, 35, 5);                    /* the way in */
+    for (int i = 0; r && i < r->n && i < 4 && d->n < HUD_MAX_POLY - 2; ++i) {
+        int a = hud_round15(r->a[i]);
+        if (hud_apart(a, out) < 30 || hud_apart(a, 180) < 30) continue;
+        hud_bar(d, cx, cy, a, 18, 31, 2);
+    }
+    hud_bar(d, cx, cy, out, 19, 27, 5); hud_head(d, cx, cy, out, 25, 40, sweep >= 300 || sweep <= 60 ? 8 : 11);
+}
 static void hud_poly(HudPicture* d, int n, const short* xy) {
     HudPoly* p = hud_add(d);
     for (int i = 0; i < 2 * n && i < 16; ++i) p->xy[i] = xy[i];
@@ -273,7 +312,7 @@ static int hud_kind(int type, int has_angle, int angle, int left_hand, int* deg)
     *deg = k == HUD_U_LEFT || k == HUD_U_RIGHT || k == HUD_ARRIVE || k == HUD_FERRY || k == HUD_NOTHING ? 0 : a;
     return k;
 }
-static void hud_draw(HudPicture* d, int kind, int deg) {
+static void hud_draw_roads(HudPicture* d, int kind, int deg, const HudRoads* r) {
     const int cx = 86, s = deg < 0 ? -1 : 1;
     d->n = 0;
     if (kind == HUD_TURN && !deg) { hud_bar(d, cx, 107, 0, 0, 48, 6); hud_head(d, cx, 107, 0, 46, 70, 16); }
@@ -287,9 +326,7 @@ static void hud_draw(HudPicture* d, int kind, int deg) {
         hud_bar(d, x0, 107, 0, 0, 58, 6); hud_bar(d, cx, 49, 90, -20, 20, 6);
         hud_bar(d, x1, 49, 180, 0, 28, 6); hud_head(d, x1, 49, 180, 26, 48, 14);
     } else if (kind == HUD_ROUND) {
-        hud_ring(d, cx, 72, 9, 16); hud_bar(d, cx, 107, 0, 0, 20, 5);
-        if (deg > 135 || deg < -135) deg = deg > 0 ? 135 : -135;       /* beside the way in */
-        hud_bar(d, cx, 72, deg, 15, 23, 5); hud_head(d, cx, 72, deg, 21, 35, deg >= 120 || deg <= -120 ? 8 : 11);
+        hud_roundabout(d, cx, 72, deg, r);
     } else if (kind == HUD_ARRIVE) { hud_ring(d, cx, 72, 22, 30); hud_dot(d, cx, 72, 11); }
     else if (kind == HUD_FORK) {                           /* two ways on: ours with the arrow, the other one thin */
         hud_bar(d, cx, 107, 0, 0, 31, 6); hud_dot(d, cx, 76, 6);
@@ -316,6 +353,7 @@ static void hud_draw(HudPicture* d, int kind, int deg) {
         hud_bar(d, 86, 104, 90, -34, 34, 2);
     }
 }
+static void hud_draw(HudPicture* d, int kind, int deg) { hud_draw_roads(d, kind, deg, 0); }
 
 /* ---- commands ---- */
 static HudCmd* hud_cmd(HudQueue* q, unsigned fkt, unsigned area) {
@@ -335,28 +373,56 @@ static void hud_text(HudQueue* q, unsigned area, const char* s) {
     for (int i = 0; s[i] && i < 8; ++i) hud_u16(c, (unsigned char)s[i]);
     hud_u16(c, 0);
 }
+/* One character of the road's name for the cluster: itself, a plain one in its place, or 0 to leave it out. The phone can
+ * put characters in a name that have no picture in the cluster's font: marks that only steer the direction or the breaking
+ * of a text, and characters of the phone's own fonts (the shield of a road's number). Spaces and quotes of other kinds
+ * become the plain ones. */
+static unsigned hud_plain(unsigned c) {
+    if (c < 0x20 || (c >= 0x7f && c <= 0x9f) || c > 0xffff) return 0;                    /* control codes; beyond the 16 bits */
+    if (c == 0xa0 || (c >= 0x2000 && c <= 0x200a) || c == 0x202f || c == 0x205f || c == 0x3000) return ' ';
+    if (c == 0xad || (c >= 0x200b && c <= 0x200f) || (c >= 0x2028 && c <= 0x202e) || (c >= 0x2060 && c <= 0x206f)) return 0;
+    if ((c >= 0xd800 && c <= 0xf8ff) || (c >= 0xfe00 && c <= 0xfe0f) || c == 0xfeff || c >= 0xfff0) return 0;   /* halves, private, variants, marks */
+    if (c == 0x2018 || c == 0x2019 || c == 0x201a || c == 0x2032) return '\'';
+    if (c == 0x201c || c == 0x201d || c == 0x201e || c == 0x2033) return '"';
+    if ((c >= 0x2010 && c <= 0x2015) || c == 0x2212) return '-';
+    return c;
+}
+static int g_hud_street_out = 0;                   /* characters of the last name that were left out */
+static unsigned g_hud_street_code = 0;             /* the first of them (0: a broken one) */
 /* The road's name, UTF-8 from the phone, as the cluster's UTF-16: at most HUD_STREET_CHARS characters, a longer one ends
- * in "...". Characters outside the 16 bits and broken ones are left out. Returns the characters sent. */
+ * in "...". Characters the cluster cannot show (hud_plain) and broken ones are left out; no space at the ends, no two
+ * together. Returns the characters sent. */
 static int hud_street(HudQueue* q, unsigned area, const char* s) {
     if (!area) return 0;
     unsigned short w[HUD_STREET_CHARS + 1]; int n = 0, more = 0;
     const unsigned char* p = (const unsigned char*)s;
+    g_hud_street_out = 0; g_hud_street_code = 0;
     while (*p) {
         unsigned c = *p++, extra = c < 0x80 ? 0 : (c & 0xe0) == 0xc0 ? 1 : (c & 0xf0) == 0xe0 ? 2 : (c & 0xf8) == 0xf0 ? 3 : 9;
-        if (extra == 9) continue;
-        c &= extra == 0 ? 0x7f : extra == 1 ? 0x1f : extra == 2 ? 0x0f : 0x07;
-        unsigned k = 0;
-        for (; k < extra && (*p & 0xc0) == 0x80; ++k) c = c << 6 | (*p++ & 0x3f);
-        if (k < extra || c < 0x20 || c > 0xffff || (c >= 0xd800 && c <= 0xdfff)) continue;
+        unsigned k = 0, plain = 0;
+        if (extra != 9) {
+            c &= extra == 0 ? 0x7f : extra == 1 ? 0x1f : extra == 2 ? 0x0f : 0x07;
+            for (; k < extra && (*p & 0xc0) == 0x80; ++k) c = c << 6 | (*p++ & 0x3f);
+            if (k == extra) plain = hud_plain(c);
+        }
+        if (!plain) { if (!g_hud_street_out++) g_hud_street_code = extra != 9 && k == extra ? c : 0; continue; }
+        if (plain == ' ' && (!n || w[n - 1] == ' ')) continue;
         if (n == HUD_STREET_CHARS) { more = 1; break; }
-        w[n++] = (unsigned short)c;
+        w[n++] = (unsigned short)plain;
     }
     if (more) for (int i = 1; i <= 3; ++i) w[n - i] = '.';
+    else if (n && w[n - 1] == ' ') --n;
     HudCmd* c = hud_cmd(q, 0x210, area);
     hud_u8(c, 0);
     for (int i = 0; i < n; ++i) hud_u16(c, w[i]);
     hud_u16(c, 0);
     return n;
+}
+/* The bar beside the picture: its value, 0 to 255 (the command was found by FullBashes, github.com/FullBashes/bmw-cic-mmi,
+ * and is used in Pedro98XX/bmw-cic-hud-carplay). */
+static void hud_bar_value(HudQueue* q, unsigned area, int v) {
+    HudCmd* c = hud_cmd(q, 0x227, area);
+    hud_u16(c, 0); hud_u16(c, v); hud_u8(c, 2);
 }
 static void hud_switch(HudQueue* q, unsigned from, unsigned to) { hud_u16(hud_cmd(q, 0x20e, from), (int)to); }
 /* The frame comes up, as BMW's does when a guidance starts: the first arrow area off, the second on, both empty, then the
@@ -366,6 +432,7 @@ static void hud_begin(HudQueue* q) {
     hud_show(q, HUD_BUF_A, 0); hud_show(q, HUD_BUF_B, 1);
     hud_show(q, HUD_DIST, 1); hud_show(q, HUD_UNIT, 1);
     if (g_hud_at.street) { hud_street(q, g_hud_at.street, ""); hud_show(q, g_hud_at.street, 1); }
+    if (g_hud_at.bar) hud_show(q, g_hud_at.bar, 0);
     if (g_hud_at.other) hud_switch(q, g_hud_at.other, HUD_AREA);
     hud_show(q, HUD_AREA, 1);
 }
@@ -373,6 +440,7 @@ static void hud_end(HudQueue* q) {
     hud_clear(q, HUD_BUF_A); hud_clear(q, HUD_BUF_B);
     hud_text(q, HUD_DIST, ""); hud_text(q, HUD_UNIT, "");
     if (g_hud_at.street) hud_street(q, g_hud_at.street, "");
+    if (g_hud_at.bar) hud_show(q, g_hud_at.bar, 0);
     hud_show(q, HUD_AREA, 0);
 }
 /* Draws into the buffer that is not shown, then shows it. Returns the buffer shown. */
@@ -392,8 +460,11 @@ static HudFit hud_fit_of(const HudPicture* d) {
 }
 static int hud_fit(int v, int mid2, int size, int to) {
     int r = (2 * v - mid2) * g_hud_at.half;
+    if (g_hud_at.big) { r *= 3; size *= 2; }
     return to + (r >= 0 ? r + size / 2 : r - size / 2) / size;
 }
+/* 1.5 times the size only if that is inside the display with 4 points to spare. */
+static int hud_big_fits(const HudAreas* f) { int m = f->cx < f->cy ? f->cx : f->cy; return 3 * f->half + 8 <= 2 * m; }
 static unsigned hud_picture(HudQueue* q, unsigned shown, const HudPicture* d) {
     unsigned next = shown == HUD_BUF_A ? HUD_BUF_B : HUD_BUF_A;
     HudFit f = hud_fit_of(d);
@@ -421,5 +492,22 @@ static void hud_distance(char* to, const char* from) {
     while (n && to[n - 1] == '.') --n;
     to[n] = 0;
 }
+/* The distance in metres, from the text hud_distance() made and the phone's unit; -1 if there is none. */
+static long hud_metres(const char* s, int unit) {
+    static const long cm[5] = {100000, 160934, 100, 91, 30};       /* km, mi, m, yd, ft */
+    if (unit < 0 || unit > 4 || !s[0]) return -1;
+    long whole = 0, part = 0, scale = 100; int i = 0;
+    for (; s[i] >= '0' && s[i] <= '9'; ++i) whole = whole * 10 + (s[i] - '0');
+    if (s[i] == '.') for (++i; s[i] >= '0' && s[i] <= '9' && scale; ++i, scale /= 10) part += (s[i] - '0') * scale;
+    if (s[i] || whole > 9999) return -1;
+    return (whole * cm[unit] + part * cm[unit] / 1000 + 50) / 100;
+}
+/* Two stages, as BMW's navigation has them: far from the maneuver the frame with the picture in the middle, from about a
+ * quarter of a mile the frame with the road's name and the bar. Once near, it stays so up to 500 m (the phone's distance
+ * can go up a little). No distance: near. */
+enum { HUD_NEAR_M = 400, HUD_NEAR_KEEP_M = 500 };
+static int hud_near(long metres, int was_near) { return metres < 0 || metres <= (was_near ? HUD_NEAR_KEEP_M : HUD_NEAR_M); }
+/* The bar's value: full at HUD_NEAR_M, empty at the maneuver; -1: no bar. */
+static int hud_bar_of(long metres) { return metres < 0 || metres > HUD_NEAR_M ? -1 : (int)(metres * 255 / HUD_NEAR_M); }
 static const char* hud_unit(int u) { static const char* const t[5] = {"km", "mi", "m", "yd", "ft"}; return u >= 0 && u < 5 ? t[u] : ""; }
 #endif
