@@ -8,7 +8,7 @@
  *   204 [area][0|1]                      hide / show
  *   20E [old area][new area]             show the one instead of the other (picture buffers, frames)
  *   210 [area][00][UTF-16BE text][00 00] text (the F11 takes no other encoding)
- *   21B [area][colour]
+ *   21B [area][colour]               for the shapes after it
  *   21D [area][item][03][n][n * x, y]    filled convex polygon
  *   220 [area]                           remove everything in it */
 #ifndef CPL_HUD_ARROW_H
@@ -19,9 +19,10 @@
  * which has the next street too, only close to a turn, or always if so coded; it draws each arrow into both. other: the
  * frame that is not used, 0 if there is only one. cx, cy: the picture's middle. big: the picture is 1.5 times BMW's size
  * (the frame with the road's name has the texts at the side, and BMW's size looks small there). bar: BMW's bar beside the
- * picture (frame 1 only), 0 if none. */
-struct HudAreas { unsigned char area, dist, unit, a, b, colour; short cx, cy; unsigned char other, half, street, big, bar; };
-static HudAreas g_hud_at = {1, 13, 14, 4, 5, 2, 59, 42, 0, 38, 0, 0, 0};
+ * picture (frame 1 only), 0 if none. red, dim: the colours of the roads we do not take, as BMW's navigation draws them (a
+ * red outline, dark red inside); 0 where the cluster's colours are not known, then those roads are thin and in `colour`. */
+struct HudAreas { unsigned char area, dist, unit, a, b, colour; short cx, cy; unsigned char other, half, street, big, bar, red, dim; };
+static HudAreas g_hud_at = {1, 13, 14, 4, 5, 2, 59, 42, 0, 38, 0, 0, 0, 0, 0};
 #define HUD_AREA g_hud_at.area
 #define HUD_DIST g_hud_at.dist
 #define HUD_UNIT g_hud_at.unit
@@ -81,6 +82,8 @@ static int hud_areas_from(const unsigned char* o, int frame, HudAreas* to) {
     to->dist = (unsigned char)(v[1] < 256 ? v[1] : 0); to->unit = (unsigned char)(v[2] < 256 ? v[2] : 0);
     to->other = (unsigned char)(o[HUDR_KIND] == 2 && other < 256 && other != v[0] ? other : 0);
     to->colour = o[HUDR_KIND] == 2 ? 4 : 2;        /* with a head-up display BMW draws in 4, else in 2 */
+    /* Seen on a 126 x 126 cluster of kind 2 (F11, 29 Dec 2026): 4 white, 2 red, 3 a very dark red. Other kinds: not known. */
+    to->red = (unsigned char)(o[HUDR_KIND] == 2 ? 2 : 0); to->dim = (unsigned char)(o[HUDR_KIND] == 2 ? 3 : 0);
     unsigned street = frame == 2 ? 0 : hud_word(o + HUDR_STREET);      /* only frame 1 has a line for the road's name */
     to->street = (unsigned char)(street < 256 && street != v[0] && street != v[1] && street != v[2] && street != v[3] && street != v[4] ? street : 0);
     unsigned bar = frame == 2 ? 0 : hud_word(o + HUDR_BAR);            /* only frame 1 has the bar */
@@ -93,10 +96,11 @@ enum { HUD_X0 = 48, HUD_X1 = 124, HUD_Y0 = 37, HUD_Y1 = 107 };
 /* A command's bytes after the function: a shape of 8 points has 38, a road's name of HUD_STREET_CHARS characters 59. BMW's
  * message takes what is added to it (it grows in steps of 128, 0x08d63360). The name's line of a 126 x 126 display cuts a
  * longer text off after about 28 characters (seen 24 Dec 2026), so ours ends in "..." before that. */
-enum { HUD_MAX_POLY = 22, HUD_MAX_CMD = 64, HUD_STREET_CHARS = 27, HUD_CMD_BYTES = 5 + 2 * HUD_STREET_CHARS };
+enum { HUD_MAX_POLY = 32, HUD_MAX_CMD = 64, HUD_STREET_CHARS = 27, HUD_CMD_BYTES = 5 + 2 * HUD_STREET_CHARS };
 
-struct HudPoly { int n; short xy[16]; };
-struct HudPicture { int n; HudPoly p[HUD_MAX_POLY]; };
+enum { HUD_INK_WAY, HUD_INK_RED, HUD_INK_DIM };      /* our way; another road's outline; its inside */
+struct HudPoly { int n; short xy[16]; int ink; };
+struct HudPicture { int n, ink; HudPoly p[HUD_MAX_POLY]; };
 struct HudCmd { unsigned short fkt; unsigned char len; unsigned char b[HUD_CMD_BYTES]; };
 struct HudQueue { int at, n; HudCmd c[HUD_MAX_CMD]; };
 
@@ -195,7 +199,7 @@ static void hud_pt(HudPoly* p, int cx, int cy, int deg, int along, int side) {
     int y = cy + hud_div(-along * hud_cos(deg) + side * hud_sin(deg));
     p->xy[2 * p->n] = (short)x; p->xy[2 * p->n + 1] = (short)y; ++p->n;
 }
-static HudPoly* hud_add(HudPicture* d) { HudPoly* p = &d->p[d->n < HUD_MAX_POLY ? d->n++ : HUD_MAX_POLY - 1]; p->n = 0; return p; }
+static HudPoly* hud_add(HudPicture* d) { HudPoly* p = &d->p[d->n < HUD_MAX_POLY ? d->n++ : HUD_MAX_POLY - 1]; p->n = 0; p->ink = d->ink; return p; }
 static void hud_bar(HudPicture* d, int cx, int cy, int deg, int from, int to, int half) {
     HudPoly* p = hud_add(d);
     hud_pt(p, cx, cy, deg, from, -half); hud_pt(p, cx, cy, deg, to, -half);
@@ -221,6 +225,17 @@ static void hud_arc(HudPicture* d, int cx, int cy, int from, int to, int in, int
     HudPoly* p = hud_add(d);
     hud_pt(p, cx, cy, from, in, 0); hud_pt(p, cx, cy, from, out, 0); hud_pt(p, cx, cy, to, out, 0); hud_pt(p, cx, cy, to, in, 0);
 }
+/* A road we do not take. With the cluster's red: an outline in red with dark red inside, as wide as our way (the picture
+ * shows the red shapes first, then the dark ones, then our way). Else thin. */
+static void hud_side(HudPicture* d, int cx, int cy, int deg, int from, int to, int half, int thin) {
+    if (!g_hud_at.red) { hud_bar(d, cx, cy, deg, from, to, thin); return; }
+    d->ink = HUD_INK_RED; hud_bar(d, cx, cy, deg, from, to, half);
+    if (g_hud_at.dim) { d->ink = HUD_INK_DIM; hud_bar(d, cx, cy, deg, from, to - 2, half - 2); }
+    d->ink = HUD_INK_WAY;
+}
+/* A junction's other roads from its middle, but not along our way in or out. */
+struct HudRoads;
+static void hud_others(HudPicture* d, int cx, int cy, int out, const HudRoads* r);
 /* A junction's other roads, as the phone gives them: degrees clockwise from straight on. left: left-hand traffic. */
 struct HudRoads { int n; short a[4]; int left; };
 static int hud_round15(int a) { return (a + (a >= 0 ? 7 : -7)) / 15 * 15; }
@@ -239,15 +254,26 @@ static void hud_roundabout(HudPicture* d, int cx, int cy, int deg, const HudRoad
     }
     for (int a = sweep; a < 360; a += 45) {
         int b = a + 45 < 360 ? a + 45 : 360;
-        if (dir > 0) hud_arc(d, cx, cy, 180 + a, 180 + b, 15, 18); else hud_arc(d, cx, cy, 180 - b, 180 - a, 15, 18);
+        const int f = dir > 0 ? 180 + a : 180 - b, t = dir > 0 ? 180 + b : 180 - a;
+        if (!g_hud_at.red) { hud_arc(d, cx, cy, f, t, 15, 18); continue; }
+        d->ink = HUD_INK_RED; hud_arc(d, cx, cy, f, t, 12, 20);
+        if (g_hud_at.dim) { d->ink = HUD_INK_DIM; hud_arc(d, cx, cy, f, t, 14, 18); }
+        d->ink = HUD_INK_WAY;
     }
     hud_bar(d, cx, cy, 180, 19, 35, 5);                    /* the way in */
-    for (int i = 0; r && i < r->n && i < 4 && d->n < HUD_MAX_POLY - 2; ++i) {
+    for (int i = 0; r && i < r->n && i < 4 && d->n < HUD_MAX_POLY - 4; ++i) {
         int a = hud_round15(r->a[i]);
         if (hud_apart(a, out) < 30 || hud_apart(a, 180) < 30) continue;
-        hud_bar(d, cx, cy, a, 18, 31, 2);
+        hud_side(d, cx, cy, a, 18, 32, 5, 2);
     }
     hud_bar(d, cx, cy, out, 19, 27, 5); hud_head(d, cx, cy, out, 25, 40, sweep >= 300 || sweep <= 60 ? 8 : 11);
+}
+static void hud_others(HudPicture* d, int cx, int cy, int out, const HudRoads* r) {
+    for (int i = 0; r && g_hud_at.red && i < r->n && i < 4; ++i) {
+        int a = hud_round15(r->a[i]);
+        if (hud_apart(a, out) < 30 || hud_apart(a, 180) < 30) continue;
+        hud_side(d, cx, cy, a, 0, 27, 6, 3);
+    }
 }
 static void hud_poly(HudPicture* d, int n, const short* xy) {
     HudPoly* p = hud_add(d);
@@ -314,10 +340,11 @@ static int hud_kind(int type, int has_angle, int angle, int left_hand, int* deg)
 }
 static void hud_draw_roads(HudPicture* d, int kind, int deg, const HudRoads* r) {
     const int cx = 86, s = deg < 0 ? -1 : 1;
-    d->n = 0;
-    if (kind == HUD_TURN && !deg) { hud_bar(d, cx, 107, 0, 0, 48, 6); hud_head(d, cx, 107, 0, 46, 70, 16); }
+    d->n = 0; d->ink = HUD_INK_WAY;
+    if (kind == HUD_TURN && !deg) { hud_others(d, cx, 83, 0, r); hud_bar(d, cx, 107, 0, 0, 48, 6); hud_head(d, cx, 107, 0, 46, 70, 16); }
     else if (kind == HUD_TURN) {
         int sharp = deg > 90 || deg < -90, cy = sharp ? 56 : 70;
+        hud_others(d, cx, cy, deg, r);
         hud_bar(d, cx, 107, 0, 0, 107 - cy, 6); hud_dot(d, cx, cy, 6);
         if (sharp) { hud_bar(d, cx, cy, deg, 0, 30, 6); hud_head(d, cx, cy, deg, 28, 44, 11); }   /* clear of the stem */
         else { hud_bar(d, cx, cy, deg, 0, 20, 6); hud_head(d, cx, cy, deg, 18, 36, 14); }
@@ -330,15 +357,15 @@ static void hud_draw_roads(HudPicture* d, int kind, int deg, const HudRoads* r) 
     } else if (kind == HUD_ARRIVE) { hud_ring(d, cx, 72, 22, 30); hud_dot(d, cx, 72, 11); }
     else if (kind == HUD_FORK) {                           /* two ways on: ours with the arrow, the other one thin */
         hud_bar(d, cx, 107, 0, 0, 31, 6); hud_dot(d, cx, 76, 6);
-        hud_bar(d, cx, 76, -30 * s, 0, 30, 3);
+        hud_side(d, cx, 76, -30 * s, 0, 30, 6, 3);
         hud_bar(d, cx, 76, 30 * s, 0, 24, 6); hud_head(d, cx, 76, 30 * s, 22, 42, 14);
     } else if (kind == HUD_EXIT) {                         /* the road goes on thin, we leave it */
         hud_bar(d, cx, 107, 0, 0, 33, 6); hud_dot(d, cx, 74, 6);
-        hud_bar(d, cx, 74, 0, 0, 38, 3);
+        hud_side(d, cx, 74, 0, 0, 38, 6, 3);
         hud_bar(d, cx, 74, 45 * s, 0, 24, 6); hud_head(d, cx, 74, 45 * s, 22, 42, 14);
     } else if (kind == HUD_MERGE) {                        /* from beside the road (thin) onto it; s: the way we move */
         int x0 = cx - 16 * s;
-        hud_bar(d, cx, 107, 0, 0, 50, 3);
+        hud_side(d, cx, 107, 0, 0, 50, 6, 3);
         hud_bar(d, x0, 107, 0, 0, 22, 6); hud_dot(d, x0, 85, 6);
         hud_bar(d, x0, 85, 30 * s, 0, 32, 6); hud_dot(d, cx, 57, 6);
         hud_bar(d, cx, 57, 0, 0, 8, 6); hud_head(d, cx, 57, 0, 6, 28, 15);
@@ -469,13 +496,21 @@ static unsigned hud_picture(HudQueue* q, unsigned shown, const HudPicture* d) {
     unsigned next = shown == HUD_BUF_A ? HUD_BUF_B : HUD_BUF_A;
     HudFit f = hud_fit_of(d);
     hud_clear(q, next);
-    hud_u8(hud_cmd(q, 0x21b, next), g_hud_at.colour);
-    for (int i = 0; i < d->n; ++i) {
-        HudCmd* c = hud_cmd(q, 0x21d, next);
-        hud_u16(c, i + 1); hud_u8(c, 3); hud_u8(c, d->p[i].n);
-        for (int k = 0; k < d->p[i].n; ++k) {
-            hud_u16(c, hud_fit(d->p[i].xy[2 * k], f.x, f.size, g_hud_at.cx));
-            hud_u16(c, hud_fit(d->p[i].xy[2 * k + 1], f.y, f.size, g_hud_at.cy));
+    static const unsigned char order[3] = {HUD_INK_RED, HUD_INK_DIM, HUD_INK_WAY};     /* a later shape is on top */
+    const int passes = g_hud_at.red ? 3 : 1;
+    int item = 0;
+    for (int pass = 0; pass < passes; ++pass) {
+        const int ink = order[pass], colour = passes == 1 || ink == HUD_INK_WAY ? g_hud_at.colour : ink == HUD_INK_RED ? g_hud_at.red : g_hud_at.dim;
+        int any = 0;
+        for (int i = 0; i < d->n; ++i) {
+            if (passes > 1 && d->p[i].ink != ink) continue;
+            if (!any) { hud_u8(hud_cmd(q, 0x21b, next), colour); any = 1; }
+            HudCmd* c = hud_cmd(q, 0x21d, next);
+            hud_u16(c, ++item); hud_u8(c, 3); hud_u8(c, d->p[i].n);
+            for (int k = 0; k < d->p[i].n; ++k) {
+                hud_u16(c, hud_fit(d->p[i].xy[2 * k], f.x, f.size, g_hud_at.cx));
+                hud_u16(c, hud_fit(d->p[i].xy[2 * k + 1], f.y, f.size, g_hud_at.cy));
+            }
         }
     }
     hud_switch(q, shown, next);

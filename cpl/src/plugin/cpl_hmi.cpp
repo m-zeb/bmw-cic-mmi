@@ -4889,8 +4889,9 @@ static int hud_bmw_seen() {
     return state < 0 ? g_hud_bmw_seen : state;
 }
 /* Once per Connect with CPLSET/arrowtest.on, when the channel is ready and nobody guides: a left arrow with "2" in frame 2 for
- * 12 s, then a right arrow with "1" in frame 1 and a short road's name, then a straight arrow with "3" there and a name
- * that is too long. Which of them is seen tells which frame this cluster shows and where the name is. */
+ * 12 s, then a right arrow with "1" in frame 1 and a short road's name, then a roundabout with "200" there and a name
+ * that is too long. Which of them is seen tells which frame this cluster shows and where the name is. Each has other
+ * roads (a crossroads, a road to the left, three more ways out), which a cluster with known colours shows in red. */
 enum { HUD_TEST_MS = 12000 };
 static HudAreas g_hud_own, g_hud_frames[2];        /* the frame for the guidance; both as read */
 static int g_hud_test = 0;                         /* 0 none, 1 to do, 2 on */
@@ -5054,7 +5055,8 @@ static void hud_pass1(long now) {
         if (!frame) { g_hud_test = 0; clog("cluster arrows: test over"); if (g_hud_look == 2 && spawn(&hud_after_thread) != 0) clog("cluster arrows: state not read again"); }
         else if (g_hud_frames[frame - 1].area) {
             use = &g_hud_frames[frame - 1];
-            want = 1; kind = HUD_TURN; deg = part == 0 ? -90 : part == 1 ? 90 : 0; g.type = 0; g.unit = part == 2 ? 3 : 1;
+            want = 1; kind = part == 2 ? HUD_ROUND : HUD_TURN; deg = part == 0 ? -90 : part == 1 ? 90 : 0; g.type = 0; g.unit = part == 2 ? 3 : 1;
+            g.left_hand = 1; g.roads = part == 1 ? 1 : 2; g.road_angle[0] = part == 0 ? 0 : -90; g.road_angle[1] = 90;
             copy_str(g.distance, part == 0 ? "2" : part == 1 ? "1" : "200", sizeof g.distance);     /* 200 yd: with the bar */
             hud_distance(s, g.distance); metres = hud_metres(s, g.unit);
             copy_str(g.road, part == 0 ? "" : part == 1 ? "Test Road" : "A Very Long Test Road Name 1234567890 End", sizeof g.road);
@@ -5091,8 +5093,9 @@ static void hud_pass1(long now) {
             if (!g_hud_shown) { hud_begin(&g_hud_q); g_hud_shown = 1; g_hud_buf = HUD_BUF_B; }
             HudRoads roads; roads.n = 0; roads.left = g.left_hand != 0;
             unsigned rsum = roads.left ? 1 : 0;            /* the roundabout's other roads, to see a change */
-            for (int i = 0; kind == HUD_ROUND && i < g.roads && i < 4; ++i) { roads.a[roads.n++] = g.road_angle[i]; rsum = rsum * 31 + (unsigned short)g.road_angle[i] + 7; }
-            if (kind != HUD_ROUND) rsum = 0;
+            const int with_roads = kind == HUD_ROUND || (kind == HUD_TURN && g_hud_at.red);
+            for (int i = 0; with_roads && i < g.roads && i < 4; ++i) { roads.a[roads.n++] = g.road_angle[i]; rsum = rsum * 31 + (unsigned short)g.road_angle[i] + 7; }
+            if (!with_roads) rsum = 0;
             if (kind != g_hud_kind || deg != g_hud_deg || rsum != g_hud_roads) {
                 HudPicture d; hud_draw_roads(&d, kind, deg, &roads);
                 g_hud_buf = hud_picture(&g_hud_q, g_hud_buf, &d); g_hud_kind = kind; g_hud_deg = deg; g_hud_roads = rsum;
