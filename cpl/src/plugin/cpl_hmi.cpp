@@ -4897,7 +4897,12 @@ static HudAreas g_hud_own, g_hud_frames[2];        /* the frame for the guidance
 static int g_hud_test = 0;                         /* 0 none, 1 to do, 2 on */
 static long g_hud_test_at = 0;
 static long g_hud_first_at = 0;                    /* the first command of this Connect; -1 looked at */
-static void hud_forget() { g_hud_q.n = 0; g_hud_shown = 0; g_hud_kind = -1; g_hud_bar_sent = -1; g_hud_dist[0] = g_hud_unit[0] = g_hud_road[0] = 1; g_hud_dist[1] = g_hud_unit[1] = g_hud_road[1] = 0; }
+/* A frame that has just come up loses the unit and the road's name a moment after they are drawn (seen on a drive, 30 Dec
+ * 2026: both flash, then they are gone; a later distance brings the unit back, nothing the name). So the texts go out
+ * again, 1 s and 3 s after a frame comes up. 0: not due. */
+enum { HUD_AGAIN_1_MS = 1000, HUD_AGAIN_2_MS = 3000 };
+static long g_hud_again[2] = {0, 0};
+static void hud_forget() { g_hud_again[0] = g_hud_again[1] = 0; g_hud_q.n = 0; g_hud_shown = 0; g_hud_kind = -1; g_hud_bar_sent = -1; g_hud_dist[0] = g_hud_unit[0] = g_hud_road[0] = 1; g_hud_dist[1] = g_hud_unit[1] = g_hud_road[1] = 0; }
 static int hud_needs_tick() {
     struct cpl_guidance g;
     return g_hud_ok && (g_hud_shown || g_hud_q.n || g_hud_test || (cicplay_guidance(&g) && g.active));
@@ -5090,7 +5095,17 @@ static void hud_pass1(long now) {
     if (!g_hud_q.n) {                                      /* the last change is out */
         if (want) {
             hud_log(0);
-            if (!g_hud_shown) { hud_begin(&g_hud_q); g_hud_shown = 1; g_hud_buf = HUD_BUF_B; }
+            if (!g_hud_shown) {
+                hud_begin(&g_hud_q); g_hud_shown = 1; g_hud_buf = HUD_BUF_B;
+                g_hud_again[0] = now + HUD_AGAIN_1_MS; g_hud_again[1] = now + HUD_AGAIN_2_MS;
+            }
+            for (int i = 0; i < 2; ++i)
+                if (g_hud_again[i] && now - g_hud_again[i] >= 0) {
+                    g_hud_again[i] = 0;
+                    g_hud_dist[0] = g_hud_unit[0] = g_hud_road[0] = 1; g_hud_dist[1] = g_hud_unit[1] = g_hud_road[1] = 0;
+                    static int agains = 0;
+                    if (g_logs && agains < 60) { ++agains; clog_val("cluster arrows: texts again after a frame came up, time", i + 1); }
+                }
             HudRoads roads; roads.n = 0; roads.left = g.left_hand != 0;
             unsigned rsum = roads.left ? 1 : 0;            /* the roundabout's other roads, to see a change */
             const int with_roads = kind == HUD_ROUND || (kind == HUD_TURN && g_hud_at.red);
@@ -5129,6 +5144,7 @@ static void hud_pass1(long now) {
             }
         } else {
             hud_end(&g_hud_q);
+            g_hud_again[0] = g_hud_again[1] = 0;
             g_hud_shown = 0; g_hud_kind = -1; g_hud_bar_sent = -1; g_hud_dist[0] = g_hud_unit[0] = g_hud_road[0] = 1; g_hud_dist[1] = g_hud_unit[1] = g_hud_road[1] = 0;
             hud_log(1);
         }
