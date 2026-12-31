@@ -381,7 +381,8 @@
 #define CICPLAY_IN_BYEBYE 7 /* Disconnect button: end the CarPlay session */
 #define CICPLAY_IN_LOCATION                                                    \
   9 /* a = latitude, b = longitude, CIC units (2^32 = 360 deg) */
-#define CICPLAY_IN_QUEUE 11 /* a = the index in the phone's playback queue to play (cicplay_queue), b = 0 */
+#define CICPLAY_IN_QUEUE 12 /* a = the index in the phone's playback queue to play (cicplay_queue), b = 0. Not 11: upstream's
+                             CICPLAY_IN_RECALL has it */
 #define CICPLAY_IN_REQUEST_UI 10 /* a = CPL_UI_* target, b = 0 */
 /* Wireless: calling the phone back over Bluetooth after it left CarPlay (the session waits for it). Taken at once, not
  * queued; -1 without a session or for another a. b = 0. */
