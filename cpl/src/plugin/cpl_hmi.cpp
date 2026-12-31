@@ -4911,6 +4911,7 @@ static int hud_needs_tick() {
 /* The areas' numbers, from the memory of BMW's navigation (another process): only read, once per Connect, on a thread of
  * its own. 0 not looked yet, 1 looking, 2 done. The object's place is kept for the next Connect. */
 static volatile int g_hud_look = 0;
+enum { HUD_LOOK_TRIES = 18, HUD_LOOK_WAIT_S = 10 };
 static int g_hud_nav_pid = 0; static unsigned long g_hud_nav_at = 0;
 static int hud_peek(int fd, unsigned long at, void* to, unsigned n) {
     return lseek(fd, (long)at, 0) == (long)at ? read(fd, to, n) : -1;
@@ -4939,7 +4940,11 @@ static void hud_state_log(const char* when, const unsigned char* o) {
 static void* hud_look_thread(void*) {
     static unsigned char block[16384], o[HUDR_BYTES];
     static const unsigned char code[8] = {0x86, 0x2f, 0x53, 0x68, 0x96, 0x2f, 0x63, 0x69};   /* at 0x089cda2c: this program, this build */
-    int fd = -1, found = 0; long t0 = mono_ms(); unsigned long read_kb = 0;
+    int fd = -1, found = 0, frame = 1, own = 0; long t0 = mono_ms(); unsigned long read_kb = 0;
+    /* Right after the car starts BMW's navigation has not set the cluster up yet (31 Dec 2026: Connect 39 s after the
+     * start, nothing found, no arrows for the whole drive). So it is looked for again, every 10 s for 3 minutes. */
+    int tries = 0;
+    for (;; ++tries) {
     if (g_hud_nav_pid) {
         fd = hud_open_as(g_hud_nav_pid);
         found = fd >= 0 && g_hud_nav_at && hud_peek(fd, g_hud_nav_at, o, sizeof o) == (int)sizeof o && hud_is_renderer(o);
@@ -4963,12 +4968,19 @@ static void* hud_look_thread(void*) {
         at += n & ~3; read_kb += n >> 10;
         if (!(read_kb & 255)) { struct timespec ts = {0, 5000000}; nanosleep(&ts, 0); }
     }
-    int frame = found ? hud_frame_of(o) : 1, own = 0;
+    frame = found ? hud_frame_of(o) : 1; own = 0;
     for (int i = 0; found && i < 2; ++i) {
         g_hud_frames[i] = g_hud_at; g_hud_frames[i].area = 0;
         if (hud_areas_from(o, i + 1, &g_hud_frames[i]) && i + 1 == frame) own = 1;
     }
     if (found && !own && frame == 2 && g_hud_frames[0].area) { frame = 1; own = 1; }
+    if (own || tries >= HUD_LOOK_TRIES || !g_hud_ok) break;
+    if (!tries) clog("cluster arrows: BMW's navigation has not set the cluster up yet: looked for again every 10 s");
+    if (fd >= 0) close(fd);
+    fd = -1; found = 0;
+    { struct timespec ts = {HUD_LOOK_WAIT_S, 0}; nanosleep(&ts, 0); }
+    }
+    if (g_logs) clog_val("cluster arrows: looked for the cluster's areas, times", tries + 1);
     if (own) g_hud_at = g_hud_frames[frame - 1];
     else { g_hud_ok = 0; clog("cluster arrows: off, the cluster's areas were not found in BMW's navigation"); }
     unsigned char mid[8] = {0}, size[8] = {0};
