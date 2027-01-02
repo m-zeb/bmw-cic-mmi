@@ -253,7 +253,8 @@ The feature checks the car before it does anything, and stays off if a check fai
    an unknown function). `plugin.log` then has `cluster arrows: BMW's code found`, or the number of the part that is not
    there.
 2. BMW's navigation program must be the build this was read from, and must have made the cluster's areas: their numbers
-   are read from it at each Connect. Without them nothing is drawn.
+   are read from it at each Connect. Without them nothing is drawn. If the navigation runs but has not made the areas
+   yet (a Connect soon after the car starts), they are looked for again every 10 s, 18 times at most.
 3. The channel to the cluster must be connected.
 
 `plugin.log` says what was found (`cluster arrows ready`, `cluster arrows: areas from this cluster`, `cluster arrows:
