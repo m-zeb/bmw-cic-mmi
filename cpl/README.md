@@ -212,7 +212,9 @@ arrows: the phone's app "..." gives maneuvers`).
 
 ![The arrows: one picture for each maneuver kind of the phone](docs/cluster-arrows.png)
 
-The colour is the cluster's own (the same colour number as BMW's arrows); the orange of the picture is an example.
+Each square is the cluster's display (126 x 126 points in the car this was made in), in left-hand traffic where the
+side matters. The colour is the cluster's own (the same colour number as BMW's arrows). The last two rows show
+roundabouts with the roads that the phone gives, and the larger arrow of the near view.
 
 - The phone names each maneuver by a kind (0 to 53: left, keep right, off ramp, roundabout exit 3, ...). The kind
   decides the picture and its side. The angle the phone sends with it is used at roundabouts only, because it can point
@@ -256,8 +258,8 @@ moved to the addresses reported for 1123S, not in such a car. Reports and logs f
 clusters are welcome. With `CPLSET/arrowtest.on` three test pictures show for 12 seconds each after a Connect, without
 a route: a test of the channel that needs no drive.
 
-The two views, the bar and the thread were seen in one car (`B1107-501-1123B`, a cluster of kind 2 with a 126 x 126
-display). The thread was seen with the test pictures, not yet on a drive.
+The two views, the bar and the thread were seen on drives in one car (`B1107-501-1123B`, a cluster of kind 2 with a
+126 x 126 display).
 
 ## Languages
 
