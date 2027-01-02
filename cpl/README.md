@@ -213,7 +213,7 @@ arrows: the phone's app "..." gives maneuvers`).
 ![The arrows: one picture for each maneuver kind of the phone](docs/cluster-arrows.png)
 
 Each square is the cluster's display (126 x 126 points in the car this was made in), in left-hand traffic where the
-side matters. The colour is the cluster's own (the same colour number as BMW's arrows). The last two rows show
+side matters. The colours are the cluster's own (the colour numbers that BMW's navigation uses). The last two rows show
 roundabouts with the roads that the phone gives, and the larger arrow of the near view.
 
 - The phone names each maneuver by a kind (0 to 53: left, keep right, off ramp, roundabout exit 3, ...). The kind
@@ -229,6 +229,11 @@ roundabouts with the roads that the phone gives, and the larger arrow of the nea
   written to the logs.
 - A roundabout shows the way round (the thick part of the ring) and the other roads (thin lines), if the phone gives
   their angles. Apple Maps gives them, Google Maps does not. In left-hand traffic the way round is clockwise.
+- The roads we do not take (the other way at a fork, the road that goes on at an off ramp, the rest of a roundabout)
+  are a red outline with dark red inside, as BMW's navigation draws them. The colour numbers are known for a cluster of
+  kind 2 (seen on a 126 x 126 display). On another cluster those roads are thin lines in the arrow's colour.
+- After a frame comes up (the first picture, and each change between the far and the near view), the texts go out
+  again after 0.3 s, 1 s and 3 s, because the cluster can lose a text that comes right after the frame.
 - A thread of the plugin sends the commands. The HMI thread can keep a job waiting for many seconds during a drive,
   and the arrow was late then. The first command of each Connect goes through HmiMain. If the channel to the cluster is
   of the kind that was read (one message, one call), the thread sends from then on. If not, or if a send fails, HmiMain's
